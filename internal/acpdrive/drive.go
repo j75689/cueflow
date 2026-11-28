@@ -7,7 +7,6 @@ package acpdrive
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -202,7 +201,7 @@ func Run(ctx context.Context, p Params) Result {
 		res.AgentName = strings.TrimSpace(init.AgentInfo.Name + " " + init.AgentInfo.Version)
 	}
 	if p.AuthMethod != "" {
-		if _, err := proc.Conn.Authenticate(runCtx, acp.AuthenticateRequest{MethodId: p.AuthMethod}); err != nil {
+		if _, err := proc.Conn.Authenticate(runCtx, acp.AuthenticateRequest{MethodId: acp.AuthMethodId(p.AuthMethod)}); err != nil {
 			fail("ACP authenticate", err)
 			return res
 		}
@@ -392,19 +391,20 @@ func (a *client) SessionUpdate(ctx context.Context, n acp.SessionNotification) e
 		}
 	case u.ToolCallUpdate != nil:
 		tu := u.ToolCallUpdate
-		if tu.Status == nil || (*tu.Status != acp.ToolCallStatusCompleted && *tu.Status != acp.ToolCallStatusFailed) {
+		status, ok := tu.Status.Value()
+		if !ok || (status != acp.ToolCallStatusCompleted && status != acp.ToolCallStatusFailed) {
 			return nil
 		}
 		a.mu.Lock()
 		title := a.toolTitle[string(tu.ToolCallId)]
 		a.mu.Unlock()
-		if tu.Title != nil {
-			title = *tu.Title
+		if t, ok := tu.Title.Value(); ok {
+			title = t
 		}
 		if isCueflowTool(title) {
 			return nil
 		}
-		failed := *tu.Status == acp.ToolCallStatusFailed
+		failed := status == acp.ToolCallStatusFailed
 		a.sink.Say(ctx, "tool_result", clip(toolOutputText(tu), 2000),
 			map[string]any{"tool": title, "is_error": failed, "external": true})
 	}
@@ -413,18 +413,18 @@ func (a *client) SessionUpdate(ctx context.Context, n acp.SessionNotification) e
 
 func toolOutputText(tu *acp.SessionToolCallUpdate) string {
 	var parts []string
-	for _, c := range tu.Content {
+	content, _ := tu.Content.Value()
+	for _, c := range content {
 		if c.Content != nil && c.Content.Content.Text != nil {
 			parts = append(parts, c.Content.Content.Text.Text)
 		}
 	}
-	if len(parts) == 0 && tu.RawOutput != nil {
-		if b, err := json.Marshal(tu.RawOutput); err == nil {
-			return string(b)
-		}
+	if raw, ok := tu.RawOutput.Value(); len(parts) == 0 && ok && len(raw) > 0 && string(raw) != "null" {
+		return string(raw)
 	}
 	if len(parts) == 0 {
-		return string(*tu.Status)
+		status, _ := tu.Status.Value()
+		return string(status)
 	}
 	return strings.Join(parts, "\n")
 }
@@ -435,8 +435,8 @@ func toolOutputText(tu *acp.SessionToolCallUpdate) string {
 // the machine's owner allowed it (allowHost).
 func (a *client) RequestPermission(ctx context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 	title := ""
-	if p.ToolCall.Title != nil {
-		title = *p.ToolCall.Title
+	if t, ok := p.ToolCall.Title.Value(); ok {
+		title = t
 	}
 	if title == "" {
 		a.mu.Lock()
@@ -444,8 +444,8 @@ func (a *client) RequestPermission(ctx context.Context, p acp.RequestPermissionR
 		a.mu.Unlock()
 	}
 	kind := acp.ToolKindOther
-	if p.ToolCall.Kind != nil {
-		kind = *p.ToolCall.Kind
+	if k, ok := p.ToolCall.Kind.Value(); ok {
+		kind = k
 	}
 	if allowedTool(title, kind, a.allowWeb, a.allowHost) {
 		if out, ok := acpx.AllowOutcome(p.Options); ok {

@@ -113,8 +113,8 @@ func (c *Crew) acpOutcome(ctx context.Context, run *store.AgentRun, env *runEnv,
 	run.Turns = max(run.Turns, 1)
 	run.ToolCalls += res.ToolCalls
 	if u := res.Usage; u != nil {
-		run.InputTokens += int64(u.InputTokens)
-		run.OutputTokens += int64(u.OutputTokens)
+		run.InputTokens += u.InputTokens
+		run.OutputTokens += u.OutputTokens
 	}
 	if env.outcome != nil {
 		return env.outcome

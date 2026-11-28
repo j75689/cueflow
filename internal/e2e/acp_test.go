@@ -95,14 +95,14 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 	_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.SessionUpdate{
 		ToolCall: &acp.SessionUpdateToolCall{ToolCallId: "t1", Title: title, Kind: execKind, Status: acp.ToolCallStatusPending}}})
 	perm, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: p.SessionId,
-		ToolCall: acp.ToolCallUpdate{ToolCallId: "t1", Title: &title, Kind: &execKind},
+		ToolCall: acp.ToolCallUpdate{ToolCallId: "t1", Title: acp.PatchSet(title), Kind: acp.PatchSet(execKind)},
 		Options: []acp.PermissionOption{
 			{OptionId: "allow", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce},
 			{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce}}})
 	refused := err == nil && perm.Outcome.Selected != nil && perm.Outcome.Selected.OptionId == "reject"
 	failed := acp.ToolCallStatusFailed
 	_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.SessionUpdate{
-		ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "t1", Status: &failed}}})
+		ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "t1", Status: acp.PatchSet(failed)}}})
 
 	// 2. Do the work through CueFlow's MCP tools.
 	a.mu.Lock()
@@ -150,6 +150,9 @@ func (a *fakeAgent) Logout(context.Context, acp.LogoutRequest) (acp.LogoutRespon
 }
 func (a *fakeAgent) CloseSession(context.Context, acp.CloseSessionRequest) (acp.CloseSessionResponse, error) {
 	return acp.CloseSessionResponse{}, nil
+}
+func (a *fakeAgent) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
+	return acp.DeleteSessionResponse{}, nil
 }
 func (a *fakeAgent) ListSessions(context.Context, acp.ListSessionsRequest) (acp.ListSessionsResponse, error) {
 	return acp.ListSessionsResponse{}, nil
