@@ -241,11 +241,9 @@ func lastLine(s string) string {
 func authMethodID(m acp.AuthMethod) string {
 	switch {
 	case m.Agent != nil:
-		return m.Agent.Id
-	case m.EnvVar != nil:
-		return m.EnvVar.Id
+		return string(m.Agent.Id)
 	case m.Terminal != nil:
-		return m.Terminal.Id
+		return string(m.Terminal.Id)
 	}
 	return "?"
 }

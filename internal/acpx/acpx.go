@@ -137,6 +137,12 @@ func (RejectingClient) ReleaseTerminal(context.Context, acp.ReleaseTerminalReque
 func (RejectingClient) WaitForTerminalExit(context.Context, acp.WaitForTerminalExitRequest) (acp.WaitForTerminalExitResponse, error) {
 	return acp.WaitForTerminalExitResponse{}, errUnsupported
 }
+func (RejectingClient) CreateElicitation(context.Context, acp.CreateElicitationRequest) (acp.CreateElicitationResponse, error) {
+	return acp.CreateElicitationResponse{}, errUnsupported
+}
+func (RejectingClient) CompleteElicitation(context.Context, acp.CompleteElicitationNotification) error {
+	return nil
+}
 
 // AllowOutcome picks a one-time allow option (falling back to any allow option).
 func AllowOutcome(opts []acp.PermissionOption) (acp.RequestPermissionOutcome, bool) {

@@ -85,8 +85,8 @@ type CompleteRequest struct {
 	FinalText    string `json:"final_text"`
 	AgentName    string `json:"agent_name"`
 	ToolCalls    int    `json:"tool_calls"`
-	InputTokens  int    `json:"input_tokens"`
-	OutputTokens int    `json:"output_tokens"`
+	InputTokens  int64  `json:"input_tokens"`
+	OutputTokens int64  `json:"output_tokens"`
 	// Error is set when the agent could not run or failed.
 	Error    string `json:"error"`
 	TimedOut bool   `json:"timed_out"`
