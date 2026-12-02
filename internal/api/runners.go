@@ -33,6 +33,8 @@ type registrationBody struct {
 	OrgIDs []uuid.UUID `json:"org_ids"`
 	// TTLMinutes is how long the token can still be used; default 60, at most 24 hours.
 	TTLMinutes int `json:"ttl_minutes"`
+	// Priority is the new runner's priority (store.MinRunnerPriority..MaxRunnerPriority); default 0.
+	Priority int `json:"priority"`
 }
 
 func (s *Server) createRegistration(w http.ResponseWriter, r *http.Request) {
@@ -48,7 +50,7 @@ func (s *Server) createRegistration(w http.ResponseWriter, r *http.Request) {
 	if ttl > 24*60 {
 		ttl = 24 * 60
 	}
-	token, exp, err := s.Store.CreateRegistration(r.Context(), body.Labels, body.OrgIDs, time.Duration(ttl)*time.Minute)
+	token, exp, err := s.Store.CreateRegistration(r.Context(), body.Labels, body.OrgIDs, body.Priority, time.Duration(ttl)*time.Minute)
 	if err != nil {
 		s.Fail(w, err)
 		return
@@ -66,6 +68,7 @@ type runnerBody struct {
 	Labels   *[]string    `json:"labels"`
 	OrgIDs   *[]uuid.UUID `json:"org_ids"`
 	IsActive *bool        `json:"is_active"`
+	Priority *int         `json:"priority"`
 }
 
 func (s *Server) updateRunner(w http.ResponseWriter, r *http.Request) {
@@ -80,7 +83,7 @@ func (s *Server) updateRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out, err := s.Store.UpdateRunner(r.Context(), id, store.RunnerPatch{Name: body.Name, Labels: body.Labels,
-		OrgIDs: body.OrgIDs, IsActive: body.IsActive})
+		OrgIDs: body.OrgIDs, IsActive: body.IsActive, Priority: body.Priority})
 	if err != nil {
 		s.Fail(w, err)
 		return

@@ -149,7 +149,7 @@ type OrgStore interface {
 
 // RunnerStore keeps runners, their registrations and their jobs.
 type RunnerStore interface {
-	CreateRegistration(ctx context.Context, labels []string, orgIDs []uuid.UUID, ttl time.Duration) (string, time.Time, error)
+	CreateRegistration(ctx context.Context, labels []string, orgIDs []uuid.UUID, priority int, ttl time.Duration) (string, time.Time, error)
 	RegisterRunner(ctx context.Context, regToken, name, version, platform string, wantLabels []string, concurrency int) (*Runner, string, error)
 	RunnerByToken(ctx context.Context, plain string) (*Runner, error)
 	GetRunner(ctx context.Context, id uuid.UUID) (*Runner, error)

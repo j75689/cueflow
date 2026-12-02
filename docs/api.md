@@ -316,17 +316,41 @@ a runner's `org_ids` can restrict it (empty = every org).
 `Runner`:
 ```json
 {"id":"uuid","name":"mbp","labels":["claude-code","mac"],"org_ids":[],"is_active":true,"max_concurrency":1,
- "version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0}
+ "priority":0,"version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0}
 ```
 `online` = polled within the last 90 s. `version` and `max_concurrency` are what the runner reports with every
 claim (its build, and `concurrency` from `runner.json` or `run --concurrency`, clamped to 1–16); they cannot be
 set here.
 
+`priority` (an integer from -100 to 100, default 0) decides which of several matching runners gets a job. A queued
+job goes to the highest-priority runner that could take it now: active, online, matching the job's labels and org,
+and with fewer running jobs than its `max_concurrency`. A lower-priority runner skips the job while such a runner
+exists and takes the next oldest job it may instead. When the higher-priority runners are busy, offline or inactive,
+the lower one takes the job on its next poll. The free slots are not counted against the queue: a higher-priority
+runner with one free slot holds back every job it matches, so with a burst of jobs the lower one gets the rest only
+after the higher one has filled its slots. The deferral ends once the job has been queued for 30 s
+(`RunnerPriorityGrace`), so a runner that crashed but still counts as online delays a job by at most that. Equal
+priorities behave as before (the first to claim wins), and job order stays oldest first. A preferred runner whose
+`poll_interval` is above 30 s can lose jobs to lower-priority runners, so keep it at the default 20 s or 0.
+
+```bash
+# prefer the M4 mini: set its priority (the M3 Air keeps the default 0 and takes over when the M4 is busy or gone)
+curl -X PATCH "$CUEFLOW/api/v1/runners/$RUNNER_ID" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"priority":10}'
+# a runner registered from this token starts at priority -5
+curl -X POST "$CUEFLOW/api/v1/runners/registrations" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"labels":["claude-code"],"priority":-5}'
+```
+
+Upgrading: migration `0028_runner_priority` adds `priority` to `runners` and `runner_registrations` at startup (default 0
+for every existing runner, so nothing changes until you set one). The runner binary needs no update: priority is set on
+the server, like labels and `is_active`.
+
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | GET | `/runners` | | → `[Runner]` |
-| POST | `/runners/registrations` | `{labels?, org_ids?, ttl_minutes?}` | → `201 {"token":"cfreg_...","expires_at","url","command"}`. One-time token (default 1 h, max 24 h); `command` is the `cueflow runner register ...` line to run on the machine |
-| PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?}` | |
+| POST | `/runners/registrations` | `{labels?, org_ids?, priority?, ttl_minutes?}` | → `201 {"token":"cfreg_...","expires_at","url","command"}`. One-time token (default 1 h, max 24 h); the runner it registers gets `priority` (default 0, `400` outside -100..100); `command` is the `cueflow runner register ...` line to run on the machine |
+| PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?, priority?}` | `priority` outside -100..100 → `400` |
 | DELETE | `/runners/{id}` | | Revokes: the token stops working and its running jobs are canceled |
 | GET | `/tasks/{id}/runner-jobs` | | → jobs of the task: `id`, `status` (`queued`, `running`, `canceling`, `done`, `failed`, `canceled`, `expired`), `labels`, `label_match`, `runner_name`, timestamps |
 

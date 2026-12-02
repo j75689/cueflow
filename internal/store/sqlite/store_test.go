@@ -47,10 +47,12 @@ func TestMigrateReopen(t *testing.T) {
 			continue
 		}
 		defer s.Close()
+		names, _ := fs.Glob(Migrations, "*.sql")
+		latest := strings.TrimSuffix(names[len(names)-1], ".sql")
 		var version string
 		var kept int
-		if err := s.Reader().QueryRow(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != "0027_baseline" {
-			t.Errorf("version after reopening: %q %v, want 0027_baseline", version, err)
+		if err := s.Reader().QueryRow(ctx, "SELECT max(version) FROM schema_migrations").Scan(&version); err != nil || version != latest {
+			t.Errorf("version after reopening: %q %v, want %s", version, err, latest)
 		}
 		if err := s.Reader().QueryRow(ctx, "SELECT count(*) FROM clock WHERE name = 'kept'").Scan(&kept); err != nil || kept != 1 {
 			t.Errorf("row written before reopening: %d %v", kept, err)
