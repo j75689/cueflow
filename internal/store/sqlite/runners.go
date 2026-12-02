@@ -14,7 +14,7 @@ import (
 	"github.com/j75689/cueflow/internal/store"
 )
 
-const runnerCols = `id, name, labels, org_ids, is_active, max_concurrency, version, platform, last_seen_at, created_at`
+const runnerCols = `id, name, labels, org_ids, is_active, max_concurrency, priority, version, platform, last_seen_at, created_at`
 
 func fixRunner(r *store.Runner) {
 	if r.Labels == nil {
@@ -28,7 +28,7 @@ func fixRunner(r *store.Runner) {
 
 func scanRunner(row Row) (*store.Runner, error) {
 	r := &store.Runner{}
-	err := row.Scan(&r.ID, &r.Name, &r.Labels, &r.OrgIDs, &r.IsActive, &r.MaxConcurrency, &r.Version, &r.Platform,
+	err := row.Scan(&r.ID, &r.Name, &r.Labels, &r.OrgIDs, &r.IsActive, &r.MaxConcurrency, &r.Priority, &r.Version, &r.Platform,
 		&r.LastSeenAt, &r.CreatedAt)
 	if err != nil {
 		return nil, NotFound(err)
@@ -38,14 +38,17 @@ func scanRunner(row Row) (*store.Runner, error) {
 }
 
 // CreateRegistration makes a one-time token a new runner trades for its own credential.
-func (s *Store) CreateRegistration(ctx context.Context, labels []string, orgIDs []uuid.UUID, ttl time.Duration) (string, time.Time, error) {
+func (s *Store) CreateRegistration(ctx context.Context, labels []string, orgIDs []uuid.UUID, priority int, ttl time.Duration) (string, time.Time, error) {
+	if err := store.CheckRunnerPriority(priority); err != nil {
+		return "", time.Time{}, err
+	}
 	plain, hash := store.NewToken(store.RegistrationTokenPrefix)
 	if orgIDs == nil {
 		orgIDs = []uuid.UUID{}
 	}
 	exp := time.Now().Add(ttl)
-	_, err := s.w.Exec(ctx, `INSERT INTO runner_registrations (token_hash, labels, org_ids, expires_at, id) VALUES ($1,$2,$3,$4,$5)`,
-		hash, store.CleanLabels(labels), orgIDs, exp, uuid.New())
+	_, err := s.w.Exec(ctx, `INSERT INTO runner_registrations (token_hash, labels, org_ids, priority, expires_at, id) VALUES ($1,$2,$3,$4,$5,$6)`,
+		hash, store.CleanLabels(labels), orgIDs, priority, exp, uuid.New())
 	return plain, exp, err
 }
 
@@ -65,9 +68,10 @@ func (s *Store) RegisterRunner(ctx context.Context, regToken, name, version, pla
 	err := s.Tx(ctx, func(tx Querier) error {
 		var labels []string
 		var orgIDs []uuid.UUID
+		var priority int
 		err := tx.QueryRow(ctx, `UPDATE runner_registrations SET used_at=$now
-			WHERE token_hash=$1 AND used_at IS NULL AND expires_at > $now RETURNING labels, org_ids`,
-			store.HashToken(regToken)).Scan(&labels, &orgIDs)
+			WHERE token_hash=$1 AND used_at IS NULL AND expires_at > $now RETURNING labels, org_ids, priority`,
+			store.HashToken(regToken)).Scan(&labels, &orgIDs, &priority)
 		if errors.Is(err, sql.ErrNoRows) {
 			return domain.ErrNotFound
 		}
@@ -80,9 +84,10 @@ func (s *Store) RegisterRunner(ctx context.Context, regToken, name, version, pla
 		if orgIDs == nil {
 			orgIDs = []uuid.UUID{}
 		}
-		r, err = scanRunner(tx.QueryRow(ctx, `INSERT INTO runners (name, labels, org_ids, token_hash, max_concurrency, version, platform, last_seen_at,
+		r, err = scanRunner(tx.QueryRow(ctx, `INSERT INTO runners (name, labels, org_ids, token_hash, max_concurrency, priority, version, platform, last_seen_at,
 			id, created_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$now,$8,$now) RETURNING `+runnerCols, name, labels, orgIDs, hash, concurrency, version, platform, uuid.New()))
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$now,$9,$now) RETURNING `+runnerCols, name, labels, orgIDs, hash, concurrency, priority, version, platform,
+			uuid.New()))
 		return err
 	})
 	if err != nil {
@@ -115,7 +120,7 @@ func (s *Store) ListRunners(ctx context.Context) ([]*store.Runner, error) {
 	out := []*store.Runner{}
 	for rows.Next() {
 		r := &store.Runner{}
-		if err := rows.Scan(&r.ID, &r.Name, &r.Labels, &r.OrgIDs, &r.IsActive, &r.MaxConcurrency, &r.Version, &r.Platform,
+		if err := rows.Scan(&r.ID, &r.Name, &r.Labels, &r.OrgIDs, &r.IsActive, &r.MaxConcurrency, &r.Priority, &r.Version, &r.Platform,
 			&r.LastSeenAt, &r.CreatedAt, &r.RunningJobs); err != nil {
 			return nil, err
 		}
@@ -149,8 +154,14 @@ func (s *Store) UpdateRunner(ctx context.Context, id uuid.UUID, p store.RunnerPa
 	if p.IsActive != nil {
 		r.IsActive = *p.IsActive
 	}
-	return scanRunner(s.w.QueryRow(ctx, `UPDATE runners SET name=$2, labels=$3, org_ids=$4, is_active=$5
-		WHERE id=$1 RETURNING `+runnerCols, id, r.Name, r.Labels, r.OrgIDs, r.IsActive))
+	if p.Priority != nil {
+		if err := store.CheckRunnerPriority(*p.Priority); err != nil {
+			return nil, err
+		}
+		r.Priority = *p.Priority
+	}
+	return scanRunner(s.w.QueryRow(ctx, `UPDATE runners SET name=$2, labels=$3, org_ids=$4, is_active=$5, priority=$6
+		WHERE id=$1 RETURNING `+runnerCols, id, r.Name, r.Labels, r.OrgIDs, r.IsActive, r.Priority))
 }
 
 // ReportRunner stores the version and concurrency a runner sent with a claim. A blank version or a zero
@@ -264,8 +275,9 @@ func (s *Store) ListTaskRunnerJobs(ctx context.Context, taskID uuid.UUID) ([]*st
 
 // ClaimRunnerJob hands the oldest queued job the runner may take (its labels cover the job's, or share
 // one with them for a label_match 'any' job; a job with no labels fits any runner; the job's org is one
-// it serves) and reserves it. It returns nil when there is nothing to do or the
-// runner is at its concurrency limit.
+// it serves) and reserves it. A job a higher-priority runner could take right now (active, online, matching,
+// with a free slot) is left to that runner until it has been queued for store.RunnerPriorityGrace. It returns
+// nil when there is nothing to do or the runner is at its concurrency limit.
 func (s *Store) ClaimRunnerJob(ctx context.Context, r *store.Runner) (*store.RunnerJob, error) {
 	var id uuid.UUID
 	err := s.Tx(ctx, func(tx Querier) error {
@@ -276,13 +288,23 @@ func (s *Store) ClaimRunnerJob(ctx context.Context, r *store.Runner) (*store.Run
 		if running >= r.MaxConcurrency {
 			return sql.ErrNoRows
 		}
-		// The job's labels all among the runner's (PostgreSQL's <@), or for 'any' one in common (&&).
+		// The job's labels all among the runner's (PostgreSQL's <@), or for 'any' one in common (&&). The same
+		// test against h (a higher-priority runner) defers the job to it.
+		now := time.Now()
 		if err := tx.QueryRow(ctx, `SELECT id FROM runner_jobs j
 			WHERE status='queued'
 			  AND (NOT EXISTS (SELECT 1 FROM json_each(j.labels) l WHERE l.value NOT IN (SELECT value FROM json_each($1)))
 			       OR (label_match = 'any' AND EXISTS (SELECT 1 FROM json_each(j.labels) l WHERE l.value IN (SELECT value FROM json_each($1)))))
 			  AND (json_array_length($2) = 0 OR org_id IN (SELECT value FROM json_each($2)))
-			ORDER BY created_at LIMIT 1`, nonNilLabels(r.Labels), nonNilIDs(r.OrgIDs)).Scan(&id); err != nil {
+			  AND (j.created_at <= $4 OR NOT EXISTS (
+			    SELECT 1 FROM runners h
+			    WHERE h.priority > $3 AND h.is_active AND h.last_seen_at > $5
+			      AND (NOT EXISTS (SELECT 1 FROM json_each(j.labels) l WHERE l.value NOT IN (SELECT value FROM json_each(h.labels)))
+			           OR (j.label_match = 'any' AND EXISTS (SELECT 1 FROM json_each(j.labels) l WHERE l.value IN (SELECT value FROM json_each(h.labels)))))
+			      AND (json_array_length(h.org_ids) = 0 OR j.org_id IN (SELECT value FROM json_each(h.org_ids)))
+			      AND (SELECT COUNT(*) FROM runner_jobs x WHERE x.runner_id = h.id AND x.status='running') < h.max_concurrency))
+			ORDER BY created_at LIMIT 1`, nonNilLabels(r.Labels), nonNilIDs(r.OrgIDs), r.Priority,
+			now.Add(-store.RunnerPriorityGrace), now.Add(-store.RunnerOnlineWindow)).Scan(&id); err != nil {
 			return err
 		}
 		_, err := tx.Exec(ctx, `UPDATE runner_jobs SET status='running', runner_id=$2, started_at=$now,

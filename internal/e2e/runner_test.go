@@ -137,7 +137,7 @@ func TestRunnerJobMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := func(labels ...string) *store.Runner {
-		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, time.Minute)
+		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, 0, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestRunnerJobLabelMatch(t *testing.T) {
 	var task store.Task
 	e.do("POST", "/tasks", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, &task)
 	reg := func(labels ...string) *store.Runner {
-		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, time.Minute)
+		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, 0, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +308,7 @@ func TestRunnerBehindAccessProxy(t *testing.T) {
 func TestRunnerReportsVersionAndConcurrency(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	tok, _, err := e.store.CreateRegistration(ctx, []string{"fake"}, nil, time.Minute)
+	tok, _, err := e.store.CreateRegistration(ctx, []string{"fake"}, nil, 0, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
