@@ -12,9 +12,9 @@ import {
 } from "react";
 
 import { createPortal } from "react-dom";
-import { cx, inputBase } from "./cx";
+import { cx, inputBase, tap } from "./cx";
 
-export { cx, inputBase };
+export { cx, inputBase, tap };
 export { Select } from "./select";
 export { DateTimePicker } from "./date-time-picker";
 
@@ -44,7 +44,7 @@ export const Button = forwardRef<
       className={cx(
         "inline-flex items-center justify-center gap-1.5 rounded-md font-medium whitespace-nowrap transition-[background-color,border-color,color,box-shadow] duration-150 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60 disabled:active:translate-y-0",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500",
-        size === "sm" ? "h-7 px-2.5 text-xs" : "h-9 px-3.5 text-sm",
+        size === "sm" ? "h-7 px-2.5 text-xs pointer-coarse:h-9 pointer-coarse:px-3" : "h-9 px-3.5 text-sm pointer-coarse:h-10",
         variants[variant],
         className,
       )}
@@ -163,7 +163,7 @@ export function Toggle({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="inline-flex items-center gap-2 text-sm text-fg-2 disabled:opacity-50"
+      className={cx("inline-flex items-center gap-2 text-sm text-fg-2 disabled:opacity-50", tap)}
     >
       <span
         className={cx(
@@ -195,13 +195,13 @@ export function Checkbox({
   disabled?: boolean;
 }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-fg-2">
+    <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-fg-2 pointer-coarse:min-h-10">
       <input
         type="checkbox"
         checked={checked}
         disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 rounded border-line-strong text-accent accent-accent-solid"
+        className="h-4 w-4 rounded border-line-strong text-accent accent-accent-solid pointer-coarse:h-5 pointer-coarse:w-5"
       />
       {label}
     </label>
@@ -235,6 +235,7 @@ export function Modal({
   hideClose?: boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -244,12 +245,15 @@ export function Modal({
     const opener = document.activeElement as HTMLElement | null;
     // Body scroll lock (reference-counted for stacked modals).
     if (scrollLocks++ === 0) document.body.style.overflow = "hidden";
-    // Initial focus: an [autofocus] / [data-autofocus] element, else the first focusable.
+    // Initial focus: an [autofocus] / [data-autofocus] element, else the body if it scrolls (so PageDown
+    // works), else the first focusable.
     const t = setTimeout(() => {
       const panel = panelRef.current;
       if (!panel || panel.contains(document.activeElement)) return;
+      const body = bodyRef.current;
       const target =
-        panel.querySelector<HTMLElement>("[data-autofocus],[autofocus]") ?? panel.querySelector<HTMLElement>(FOCUSABLE);
+        panel.querySelector<HTMLElement>("[data-autofocus],[autofocus]") ??
+        (body && body.scrollHeight > body.clientHeight ? body : panel.querySelector<HTMLElement>(FOCUSABLE));
       (target ?? panel).focus();
     }, 0);
     const onKey = (e: KeyboardEvent) => {
@@ -305,23 +309,36 @@ export function Modal({
         tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
         className={cx(
-          "max-h-[90vh] w-full overflow-auto rounded-t-2xl border border-line bg-surface shadow-pop outline-none sm:rounded-xl",
+          "flex max-h-[90dvh] w-full flex-col rounded-t-2xl border border-line bg-surface shadow-pop outline-none sm:rounded-xl",
           wide ? "sm:max-w-3xl" : "sm:max-w-md",
         )}
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
+        {/* Header and footer stay put; only the body scrolls, so the actions are always in reach. */}
+        <div className="flex shrink-0 items-center justify-between border-b border-line px-4 py-3">
           <h3 id={titleId} className="text-sm font-semibold text-fg">
             {title}
           </h3>
           {!hideClose && (
-            <button onClick={onClose} className="rounded p-1 text-fg-3 hover:bg-subtle" aria-label="Close">
+            <button
+              onClick={onClose}
+              className={cx("flex items-center justify-center rounded p-1 text-fg-3 hover:bg-subtle", tap)}
+              aria-label="Close"
+            >
               <Icon name="x" className="h-4 w-4" />
             </button>
           )}
         </div>
-        <div className="px-4 py-4">{children}</div>
+        <div
+          ref={bodyRef}
+          tabIndex={-1}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 outline-none"
+        >
+          {children}
+        </div>
         {footer && (
-          <div className="flex justify-end gap-2 border-t border-line px-4 py-3">{footer}</div>
+          <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            {footer}
+          </div>
         )}
       </div>
     </div>,

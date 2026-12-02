@@ -238,7 +238,7 @@ export function Select({
                   aria-label="Filter options"
                   aria-controls={listId}
                   aria-activedescendant={active >= 0 ? `${listId}-${active}` : undefined}
-                  className="h-8 w-full rounded-md border border-line bg-canvas px-2 text-sm text-fg placeholder:text-fg-4 focus:border-indigo-500 focus:outline-none"
+                  className="h-8 w-full rounded-md border border-line bg-canvas px-2 text-sm text-fg max-md:text-base placeholder:text-fg-4 focus:border-indigo-500 focus:outline-none"
                 />
               </div>
             )}

@@ -55,7 +55,7 @@ export function FilterChip({ active, onClick, children }: { active: boolean; onC
       onClick={onClick}
       aria-pressed={active}
       className={cx(
-        "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors",
+        "inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-xs transition-colors pointer-coarse:h-10 pointer-coarse:px-3",
         active
           ? "border-accent-line bg-accent-soft text-accent"
           : "border-line bg-surface text-fg-2 hover:bg-subtle",

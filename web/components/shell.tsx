@@ -6,7 +6,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { setToken } from "@/lib/api";
 import { OrgSwitcher, useOrg } from "./org";
 import { useMeta, useServerEvents } from "./providers";
-import { Icon, Loading, cx } from "./ui";
+import { Icon, Loading, cx, tap } from "./ui";
 
 interface NavItem {
   href: string;
@@ -52,7 +52,7 @@ export function Shell({ children }: { children: ReactNode }) {
           key={n.href}
           href={n.href}
           className={cx(
-            "relative flex items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] font-medium transition-colors",
+            "relative flex items-center gap-2.5 rounded-md px-2.5 py-[7px] text-[13px] font-medium transition-colors pointer-coarse:py-2.5",
             active
               ? "bg-accent-soft text-accent before:absolute before:inset-y-1.5 before:-left-2 before:w-[3px] before:rounded-r before:bg-accent-solid"
               : "text-fg-2 hover:bg-subtle hover:text-fg",
@@ -85,7 +85,7 @@ export function Shell({ children }: { children: ReactNode }) {
       <div className="flex items-center justify-between">
         <span>v{meta?.version ?? "…"}</span>
         <button
-          className="inline-flex items-center gap-1 hover:text-fg"
+          className={cx("inline-flex items-center gap-1 hover:text-fg", tap)}
           onClick={() => {
             setToken("");
             window.location.reload();
@@ -138,7 +138,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <header className="sticky top-0 z-30 flex h-12 items-center gap-2 border-b border-line bg-surface/90 px-4 backdrop-blur md:hidden">
           <button
             onClick={() => setOpen(true)}
-            className="rounded p-1.5 text-fg-2 hover:bg-subtle"
+            className={cx("flex items-center justify-center rounded p-1.5 text-fg-2 hover:bg-subtle", tap)}
             aria-label="Open navigation"
           >
             <Icon name="menu" className="h-5 w-5" />
