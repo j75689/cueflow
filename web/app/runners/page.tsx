@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useDialog } from "@/components/dialog";
 import { TagInput } from "@/components/inputs";
 import { useServerEvent, useToast } from "@/components/providers";
@@ -220,6 +220,7 @@ function AddRunner({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const [labels, setLabels] = useState<string[]>(["claude-code"]);
   const [priority, setPriority] = useState("0");
+  const priorityRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [reg, setReg] = useState<RunnerRegistration | null>(null);
 
@@ -229,8 +230,9 @@ function AddRunner({ open, onClose }: { open: boolean; onClose: () => void }) {
     onClose();
   };
   const create = async () => {
+    // A partly typed number ("-", "1e") reads as "", so badInput tells it apart from an empty field (0).
     const n = Number(priority.trim() || "0");
-    if (!validPriority(n)) {
+    if (priorityRef.current?.validity.badInput || !validPriority(n)) {
       toast.error(`Priority must be a whole number from ${MIN_PRIORITY} to ${MAX_PRIORITY}`);
       return;
     }
@@ -284,6 +286,7 @@ function AddRunner({ open, onClose }: { open: boolean; onClose: () => void }) {
               max={MAX_PRIORITY}
               step={1}
               className="w-28"
+              ref={priorityRef}
               value={priority}
               onChange={(e) => setPriority(e.target.value)}
             />
