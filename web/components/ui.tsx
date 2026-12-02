@@ -235,6 +235,7 @@ export function Modal({
   hideClose?: boolean;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -244,12 +245,15 @@ export function Modal({
     const opener = document.activeElement as HTMLElement | null;
     // Body scroll lock (reference-counted for stacked modals).
     if (scrollLocks++ === 0) document.body.style.overflow = "hidden";
-    // Initial focus: an [autofocus] / [data-autofocus] element, else the first focusable.
+    // Initial focus: an [autofocus] / [data-autofocus] element, else the body if it scrolls (so PageDown
+    // works), else the first focusable.
     const t = setTimeout(() => {
       const panel = panelRef.current;
       if (!panel || panel.contains(document.activeElement)) return;
+      const body = bodyRef.current;
       const target =
-        panel.querySelector<HTMLElement>("[data-autofocus],[autofocus]") ?? panel.querySelector<HTMLElement>(FOCUSABLE);
+        panel.querySelector<HTMLElement>("[data-autofocus],[autofocus]") ??
+        (body && body.scrollHeight > body.clientHeight ? body : panel.querySelector<HTMLElement>(FOCUSABLE));
       (target ?? panel).focus();
     }, 0);
     const onKey = (e: KeyboardEvent) => {
@@ -324,7 +328,13 @@ export function Modal({
             </button>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4">{children}</div>
+        <div
+          ref={bodyRef}
+          tabIndex={-1}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 outline-none"
+        >
+          {children}
+        </div>
         {footer && (
           <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-line px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
             {footer}
