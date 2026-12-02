@@ -22,6 +22,7 @@ import {
   Textarea,
   Toggle,
   cx,
+  tap,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtRelative } from "@/lib/format";
@@ -286,6 +287,7 @@ function AgentEditor() {
                       onClick={() => set("avatar", em)}
                       className={cx(
                         "flex h-8 w-8 items-center justify-center rounded-md text-lg hover:bg-subtle",
+                        tap,
                         form.avatar === em &&
                           "bg-accent-soft ring-1 ring-accent-line",
                       )}

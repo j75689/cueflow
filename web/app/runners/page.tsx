@@ -156,7 +156,7 @@ export default function RunnersPage() {
                         <button
                           type="button"
                           onClick={() => void revoke(r)}
-                          className="h-7 rounded-md border border-transparent px-2.5 text-xs font-medium text-fg-3 transition-colors hover:border-red-500/25 hover:bg-red-500/10 hover:text-red-600 focus-visible:border-red-500/25 focus-visible:bg-red-500/10 focus-visible:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:hover:text-red-300 dark:focus-visible:text-red-300"
+                          className="h-7 rounded-md border border-transparent px-2.5 pointer-coarse:h-10 text-xs font-medium text-fg-3 transition-colors hover:border-red-500/25 hover:bg-red-500/10 hover:text-red-600 focus-visible:border-red-500/25 focus-visible:bg-red-500/10 focus-visible:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:hover:text-red-300 dark:focus-visible:text-red-300"
                         >
                           Revoke
                         </button>

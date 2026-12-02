@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 import { STATUS_LABEL, STATUS_STYLE, StatusBadge } from "@/components/badges";
 import { RejectDialog } from "@/components/post";
 import { useMeta, useServerEvent, useToast } from "@/components/providers";
-import { Button, Checkbox, EmptyState, ErrorBox, Icon, Input, Loading, PageHeader, Pill, Select, cx } from "@/components/ui";
+import { Button, Checkbox, EmptyState, ErrorBox, Icon, Input, Loading, PageHeader, Pill, Select, cx, tap } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtRelative, plural, shortId } from "@/lib/format";
 import { useAsync, useDebouncedCallback } from "@/lib/hooks";
@@ -174,6 +174,7 @@ export default function DeliverablesPage() {
                   onClick={() => setScope(v)}
                   className={cx(
                     "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium",
+                    tap,
                     scope === v
                       ? "bg-inverse text-on-inverse"
                       : "text-fg-2 hover:text-fg",

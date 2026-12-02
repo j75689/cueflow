@@ -119,7 +119,7 @@ export function OrgSwitcher() {
       <button
         ref={ref}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 rounded-md border border-line px-2.5 py-1.5 text-left text-sm hover:bg-subtle"
+        className="flex w-full items-center gap-2 rounded-md border border-line px-2.5 py-1.5 text-left text-sm hover:bg-subtle pointer-coarse:py-2.5"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
