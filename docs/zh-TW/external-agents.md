@@ -44,6 +44,8 @@ claude mcp add --transport http cueflow http://localhost:3000/mcp \
    ```
 3. 在 **Connectors** 新增 **Runner pool**（標籤 `claude-code`），再把它選為 agent 的 *Runtime*。有多個標籤時，
    *Match labels* 決定 Runner 要全部都有（`all`，預設）還是有其中一個就好（`any`）。
+   多台 Runner 都符合時，在 Runners 頁面把應該優先接工作的機器的 **Priority** 調高（-100..100，預設 0）。較低優先的
+   Runner 只在較高優先的都忙碌、離線或停用時，或 job 已等待 30 秒後才會接手。優先的 Runner 的 `poll_interval` 請保持在 30 秒以內。
 
 本機政策優先：Runner 自己的 `runner.json` 只能縮小伺服器的要求（允許的 preset、禁用網路、要執行的指令、ACP 登入方式），`cueflow runner status` 可檢查連線，在後台撤銷 Runner 會立即讓它停止。CueFlow 放在 Cloudflare Access 後面時，註冊時帶上 service token 的 header（`register --header 'CF-Access-Client-Id: ...'`），之後每個請求都會帶上，而且不會交給 agent。細節與範例見 [api.md](../api.md#runners)（英文）。
 
