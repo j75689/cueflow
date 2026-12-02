@@ -326,6 +326,10 @@ export function PostEditor({
             help="Shown as a link preview on Threads, on the last part without images (MCP publisher)."
           >
             <Input
+              inputMode="url"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
               value={draft.link_url}
               disabled={readOnly}
               placeholder="https://…"

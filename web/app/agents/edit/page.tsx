@@ -554,6 +554,7 @@ function AgentEditor() {
               >
                 <Input
                   type="number"
+                  inputMode="numeric"
                   min={1}
                   max={50}
                   value={form.max_turns}
@@ -569,6 +570,7 @@ function AgentEditor() {
                 >
                   <Input
                     type="number"
+                    inputMode="numeric"
                     min={0}
                     max={10}
                     value={form.auto_recover}

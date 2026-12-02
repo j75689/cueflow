@@ -360,6 +360,7 @@ function ConcurrencyInput({
   return (
     <Input
       type="number"
+      inputMode="numeric"
       min={1}
       max={MAX_AGENT_CONCURRENCY}
       step={1}
