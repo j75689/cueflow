@@ -84,12 +84,12 @@ export default function RunnersPage() {
               hint="Add one, then run the command it shows on the machine that should do the work."
             />
           ) : (
-            // From md to about lg the columns are wider than the card: scroll them here, not the page.
+            // From md to about lg the columns are wider than the card: they keep room for the labels and scroll here, not the page.
             <div className="overflow-x-auto">
               <div
                 className={cx(
                   grid,
-                  "hidden border-b border-line py-2 text-[11px] font-medium tracking-wider text-fg-4 uppercase md:grid",
+                  "hidden border-b border-line py-2 text-[11px] font-medium tracking-wider text-fg-4 uppercase md:grid md:min-w-[56rem]",
                 )}
               >
                 <span>Runner</span>
@@ -98,7 +98,7 @@ export default function RunnersPage() {
                 <span>Load</span>
                 <span className="text-right">Active</span>
               </div>
-              <ul className="divide-y divide-line">
+              <ul className="divide-y divide-line md:min-w-[56rem]">
                 {runners.data.map((r) => (
                   <li
                     key={r.id}
