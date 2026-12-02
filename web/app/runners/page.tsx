@@ -84,7 +84,8 @@ export default function RunnersPage() {
               hint="Add one, then run the command it shows on the machine that should do the work."
             />
           ) : (
-            <>
+            // From md to about lg the columns are wider than the card: scroll them here, not the page.
+            <div className="overflow-x-auto">
               <div
                 className={cx(
                   grid,
@@ -164,7 +165,7 @@ export default function RunnersPage() {
                   </li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
         </Card>
       )}

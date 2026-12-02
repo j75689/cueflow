@@ -214,7 +214,7 @@ export function ConnectorFields({
           <Wrapper key={f.key} className={wide ? "block md:col-span-2" : "block"}>
             <FieldLabel f={f} />
             {input}
-            {f.help && <span className="mt-1 block text-xs text-fg-3">{f.help}</span>}
+            {f.help && <span className="mt-1 block text-xs break-words text-fg-3">{f.help}</span>}
           </Wrapper>
         );
       })}

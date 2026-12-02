@@ -143,7 +143,7 @@ function UsageBody({ u, days }: { u: Usage; days: number }) {
         </div>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="By model / connector" />
           <ShareTable
@@ -196,7 +196,7 @@ function UsageBody({ u, days }: { u: Usage; days: number }) {
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_2fr]">
         <div className="space-y-6">
           <Card>
             <CardHeader title="By org" />
