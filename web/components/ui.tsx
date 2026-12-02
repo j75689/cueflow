@@ -163,7 +163,7 @@ export function Toggle({
       aria-checked={checked}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="inline-flex items-center gap-2 text-sm text-fg-2 disabled:opacity-50 pointer-coarse:min-h-10"
+      className={cx("inline-flex items-center gap-2 text-sm text-fg-2 disabled:opacity-50", tap)}
     >
       <span
         className={cx(
