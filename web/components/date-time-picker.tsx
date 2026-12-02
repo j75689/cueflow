@@ -328,7 +328,7 @@ export function DateTimePicker({
                     }
                   }}
                   placeholder="HH:MM"
-                  className="ml-auto h-8 w-[4.5rem] rounded-md border border-line bg-canvas px-2 text-center text-sm tabular-nums text-fg focus:border-indigo-500 focus:outline-none"
+                  className="ml-auto h-8 w-[4.5rem] rounded-md border border-line bg-canvas px-2 text-center text-sm tabular-nums text-fg max-md:text-base focus:border-indigo-500 focus:outline-none"
                 />
               </div>
             )}

@@ -84,7 +84,7 @@ export function TagInput({
         }}
         onBlur={() => draft && add(draft)}
         placeholder={value.length ? "" : placeholder}
-        className="min-w-[8rem] flex-1 bg-transparent text-sm outline-none placeholder:text-fg-4"
+        className="min-w-[8rem] flex-1 bg-transparent text-sm outline-none max-md:text-base placeholder:text-fg-4"
       />
     </div>
   );
@@ -156,7 +156,7 @@ function InlineTags({
             aria-label={placeholder ?? "Add"}
             className={cx(
               chip,
-              "w-32 border border-accent-solid bg-canvas text-fg outline-none ring-3 ring-accent-soft",
+              "w-32 border border-accent-solid bg-canvas text-fg outline-none ring-3 ring-accent-soft max-md:text-base",
             )}
           />
         ) : (
