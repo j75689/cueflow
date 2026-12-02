@@ -126,6 +126,17 @@ function Board() {
     // Re-measure when the board first renders and when the filter chips (one per agent) may wrap.
   }, [tasks.data === undefined, showCanceled, agents.data?.length, listMode]);
 
+  // Scroll only the board sideways to a column, never the page: scrollIntoView would also move the
+  // window and tuck the column header under the mobile top bar.
+  function jumpTo(key: string) {
+    const el = boardRef.current;
+    const col = el?.querySelector(`[data-column="${key}"]`);
+    if (!el || !col) return;
+    const pad = parseFloat(getComputedStyle(el).scrollPaddingLeft) || 0;
+    const left = el.scrollLeft + col.getBoundingClientRect().left - el.getBoundingClientRect().left - pad;
+    el.scrollTo({ left, behavior: "smooth" });
+  }
+
   // Scroll the board sideways while a card is held near its left or right edge.
   function autoScroll(e: DragEvent) {
     const el = boardRef.current;
@@ -208,7 +219,20 @@ function Board() {
     <div className="flex h-full flex-col">
       <PageHeader
         title="Board"
-        subtitle={`Assign tasks to agents and track their work. ${listMode ? "Select cards to move or delete them." : "Drag cards between columns."}`}
+        subtitle={
+          <>
+            Assign tasks to agents and track their work.{" "}
+            {listMode ? (
+              "Select cards to move or delete them."
+            ) : (
+              <>
+                {/* Touch screens can't drag cards; the task's own page changes its status. */}
+                <span className="max-md:hidden">Drag cards between columns.</span>
+                <span className="md:hidden">Open a card to change its status.</span>
+              </>
+            )}
+          </>
+        }
         actions={
           <>
             <div className="inline-flex rounded-md border border-line-strong p-0.5" role="group" aria-label="View">
@@ -221,7 +245,7 @@ function Board() {
                   aria-pressed={listMode === v.list}
                   onClick={() => (v.list ? showList(category.key) : router.replace("/board/", { scroll: false }))}
                   className={cx(
-                    "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium",
+                    "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-10 pointer-coarse:min-w-10",
                     listMode === v.list ? "bg-inverse text-on-inverse" : "text-fg-2 hover:text-fg",
                   )}
                 >
@@ -243,7 +267,8 @@ function Board() {
           placeholder="Search tasks or #number…"
           className="w-full max-w-xs"
         />
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* One chip per agent: on a phone they scroll sideways instead of wrapping into many rows. */}
+        <div className="flex flex-wrap items-center gap-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0">
           <FilterChip active={filterAgent === null} onClick={() => pickAgent(null)}>
             All
           </FilterChip>
@@ -268,6 +293,18 @@ function Board() {
           <ErrorBox onRetry={tasks.reload}>{tasks.error}</ErrorBox>
         </div>
       )}
+      {/* Below md a column is most of the screen wide; these jump straight to one. */}
+      {!listMode && tasks.data && (
+        <div className="mb-3 flex gap-1.5 overflow-x-auto md:hidden [&>*]:shrink-0" role="group" aria-label="Jump to column">
+          {columns.map((col) => (
+            <FilterChip key={col.key} onClick={() => jumpTo(col.key)}>
+              <span className={cx("h-2 w-2 shrink-0 rounded-full", col.dot)} aria-hidden />
+              {col.label}
+              <span className="tabular-nums text-fg-3">{byColumn[col.key]?.length ?? 0}</span>
+            </FilterChip>
+          ))}
+        </div>
+      )}
       {listMode ? (
         <BoardList
           category={category}
@@ -283,7 +320,7 @@ function Board() {
         <div
           ref={boardRef}
           onDragOverCapture={autoScroll}
-          className="-mx-4 flex flex-1 gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+          className="-mx-4 flex flex-1 gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:sm:scroll-px-6"
           style={boardHeight ? { height: boardHeight, flex: "none" } : undefined}
         >
           {columns.map((col) => {
@@ -293,13 +330,14 @@ function Board() {
             return (
               <section
                 key={col.key}
+                data-column={col.key}
                 onDragOver={(e) => onDragOverColumn(e, col)}
                 onDrop={(e) => onDrop(e, col)}
                 onDragLeave={(e) => {
                   if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(null);
                 }}
                 className={cx(
-                  "flex min-w-[160px] max-w-[340px] flex-1 basis-0 flex-col rounded-xl border bg-sunken transition-colors",
+                  "flex min-w-[160px] max-w-[340px] flex-1 basis-0 flex-col rounded-xl border bg-sunken transition-colors max-md:w-[85vw] max-md:flex-none max-md:snap-start",
                   dragId && droppable
                     ? isOver
                       ? "border-accent-line bg-accent-soft"
@@ -323,7 +361,7 @@ function Board() {
                   {col.addable && (
                     <button
                       onClick={() => setNewFor(col.drop)}
-                      className="rounded p-1 text-fg-3 hover:bg-muted hover:text-fg"
+                      className="rounded p-1 text-fg-3 hover:bg-muted hover:text-fg pointer-coarse:inline-flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:items-center pointer-coarse:justify-center"
                       title={`Add to ${col.label}`}
                     >
                       <Icon name="plus" className="h-4 w-4" />
