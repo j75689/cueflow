@@ -208,7 +208,20 @@ function Board() {
     <div className="flex h-full flex-col">
       <PageHeader
         title="Board"
-        subtitle={`Assign tasks to agents and track their work. ${listMode ? "Select cards to move or delete them." : "Drag cards between columns."}`}
+        subtitle={
+          <>
+            Assign tasks to agents and track their work.{" "}
+            {listMode ? (
+              "Select cards to move or delete them."
+            ) : (
+              <>
+                {/* Touch screens can't drag cards; the task's own page changes its status. */}
+                <span className="max-md:hidden">Drag cards between columns.</span>
+                <span className="md:hidden">Open a card to change its status.</span>
+              </>
+            )}
+          </>
+        }
         actions={
           <>
             <div className="inline-flex rounded-md border border-line-strong p-0.5" role="group" aria-label="View">
@@ -221,7 +234,7 @@ function Board() {
                   aria-pressed={listMode === v.list}
                   onClick={() => (v.list ? showList(category.key) : router.replace("/board/", { scroll: false }))}
                   className={cx(
-                    "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium",
+                    "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium pointer-coarse:min-h-10 pointer-coarse:min-w-10",
                     listMode === v.list ? "bg-inverse text-on-inverse" : "text-fg-2 hover:text-fg",
                   )}
                 >
@@ -243,7 +256,8 @@ function Board() {
           placeholder="Search tasks or #number…"
           className="w-full max-w-xs"
         />
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* One chip per agent: on a phone they scroll sideways instead of wrapping into many rows. */}
+        <div className="flex flex-wrap items-center gap-1.5 max-md:flex-nowrap max-md:overflow-x-auto max-md:[&>*]:shrink-0">
           <FilterChip active={filterAgent === null} onClick={() => pickAgent(null)}>
             All
           </FilterChip>
@@ -268,6 +282,26 @@ function Board() {
           <ErrorBox onRetry={tasks.reload}>{tasks.error}</ErrorBox>
         </div>
       )}
+      {/* Below md a column is most of the screen wide; these jump straight to one. */}
+      {!listMode && tasks.data && (
+        <div className="mb-3 flex gap-1.5 overflow-x-auto md:hidden [&>*]:shrink-0" role="group" aria-label="Jump to column">
+          {columns.map((col) => (
+            <FilterChip
+              key={col.key}
+              active={false}
+              onClick={() =>
+                boardRef.current
+                  ?.querySelector(`[data-column="${col.key}"]`)
+                  ?.scrollIntoView({ inline: "start", block: "nearest", behavior: "smooth" })
+              }
+            >
+              <span className={cx("h-2 w-2 shrink-0 rounded-full", col.dot)} aria-hidden />
+              {col.label}
+              <span className="tabular-nums text-fg-3">{byColumn[col.key]?.length ?? 0}</span>
+            </FilterChip>
+          ))}
+        </div>
+      )}
       {listMode ? (
         <BoardList
           category={category}
@@ -283,7 +317,7 @@ function Board() {
         <div
           ref={boardRef}
           onDragOverCapture={autoScroll}
-          className="-mx-4 flex flex-1 gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+          className="-mx-4 flex flex-1 gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4"
           style={boardHeight ? { height: boardHeight, flex: "none" } : undefined}
         >
           {columns.map((col) => {
@@ -293,13 +327,14 @@ function Board() {
             return (
               <section
                 key={col.key}
+                data-column={col.key}
                 onDragOver={(e) => onDragOverColumn(e, col)}
                 onDrop={(e) => onDrop(e, col)}
                 onDragLeave={(e) => {
                   if (!(e.currentTarget as HTMLElement).contains(e.relatedTarget as Node)) setOver(null);
                 }}
                 className={cx(
-                  "flex min-w-[160px] max-w-[340px] flex-1 basis-0 flex-col rounded-xl border bg-sunken transition-colors",
+                  "flex min-w-[160px] max-w-[340px] flex-1 basis-0 flex-col rounded-xl border bg-sunken transition-colors max-md:w-[85vw] max-md:flex-none max-md:snap-start",
                   dragId && droppable
                     ? isOver
                       ? "border-accent-line bg-accent-soft"
@@ -323,7 +358,7 @@ function Board() {
                   {col.addable && (
                     <button
                       onClick={() => setNewFor(col.drop)}
-                      className="rounded p-1 text-fg-3 hover:bg-muted hover:text-fg"
+                      className="rounded p-1 text-fg-3 hover:bg-muted hover:text-fg pointer-coarse:inline-flex pointer-coarse:min-h-10 pointer-coarse:min-w-10 pointer-coarse:items-center pointer-coarse:justify-center"
                       title={`Add to ${col.label}`}
                     >
                       <Icon name="plus" className="h-4 w-4" />
