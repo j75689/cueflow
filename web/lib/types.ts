@@ -719,6 +719,8 @@ export interface Runner {
   org_ids: string[];
   is_active: boolean;
   max_concurrency: number;
+  /** Higher is offered a job first; -100..100, default 0. */
+  priority: number;
   version: string;
   platform: string;
   last_seen_at: string | null;

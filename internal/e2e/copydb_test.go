@@ -223,7 +223,10 @@ func TestCopyDB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := storesqlite.Migrate(ctx, staleDB); err == nil {
+	if err = storesqlite.Migrate(ctx, staleDB); err == nil {
+		_, err = staleDB.Writer().Exec(ctx, `DELETE FROM schema_migrations WHERE version <> (SELECT max(version) FROM schema_migrations)`)
+	}
+	if err == nil {
 		_, err = (&storesqlite.TestHooks{Store: staleDB}).Update(ctx, "schema_migrations", map[string]any{"version": "0026_older"}, nil)
 	}
 	staleDB.Close()
@@ -341,12 +344,12 @@ func TestCopyDB(t *testing.T) {
 	if err := os.WriteFile(empty, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ('0028_future')`); err != nil {
+	if _, err := pool.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ('9999_future')`); err != nil {
 		t.Fatal(err)
 	}
-	refuse("from a source ahead into a new file", fresh, "source is at migration 0028_future")
-	refuse("from a source ahead into an empty file", empty, "source is at migration 0028_future")
-	refuse("from a source ahead into the copy", copyPath, "source is at migration 0028_future")
+	refuse("from a source ahead into a new file", fresh, "source is at migration 9999_future")
+	refuse("from a source ahead into an empty file", empty, "source is at migration 9999_future")
+	refuse("from a source ahead into the copy", copyPath, "source is at migration 9999_future")
 	if _, err := pool.Exec(ctx, `DELETE FROM schema_migrations WHERE version >= '0027'`); err != nil {
 		t.Fatal(err)
 	}

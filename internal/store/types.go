@@ -319,6 +319,14 @@ const RunnerOnlineWindow = 90 * time.Second
 // RunnerLease is how long a claimed job stays reserved without a heartbeat.
 const RunnerLease = 2 * time.Minute
 
+// Runner priorities: a higher one is offered a job first (ClaimRunnerJob). RunnerPriorityGrace is how long
+// a queued job waits for a higher-priority runner that could take it before any matching runner may.
+const (
+	MinRunnerPriority   = -100
+	MaxRunnerPriority   = 100
+	RunnerPriorityGrace = 30 * time.Second
+)
+
 // Job states.
 const (
 	JobQueued  = "queued"
@@ -339,6 +347,7 @@ type Runner struct {
 	OrgIDs         []uuid.UUID `json:"org_ids"`
 	IsActive       bool        `json:"is_active"`
 	MaxConcurrency int         `json:"max_concurrency"`
+	Priority       int         `json:"priority"`
 	Version        string      `json:"version"`
 	Platform       string      `json:"platform"`
 	LastSeenAt     *time.Time  `json:"last_seen_at"`
@@ -353,6 +362,15 @@ type RunnerPatch struct {
 	Labels   *[]string
 	OrgIDs   *[]uuid.UUID
 	IsActive *bool
+	Priority *int
+}
+
+// CheckRunnerPriority rejects a priority outside MinRunnerPriority..MaxRunnerPriority.
+func CheckRunnerPriority(p int) error {
+	if p < MinRunnerPriority || p > MaxRunnerPriority {
+		return Invalid("priority must be between -100 and 100")
+	}
+	return nil
 }
 
 // MaxRunnerConcurrency is the most jobs a runner is given at once, whatever it reports.
