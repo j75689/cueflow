@@ -311,7 +311,7 @@ function FileViewer({
         </p>
       ) : (
         pages.length > 0 && (
-          <pre className="max-h-[65vh] overflow-auto rounded-md bg-canvas p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg-2">
+          <pre className="max-h-[65dvh] overflow-auto rounded-md bg-canvas p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg-2">
             {pages.map((p) => p.text).join("")}
           </pre>
         )
