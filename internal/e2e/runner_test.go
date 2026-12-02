@@ -394,12 +394,12 @@ func TestRunnerPriority(t *testing.T) {
 	e.do("POST", "/agents", map[string]any{"name": "A", "slug": "a", "capabilities": []string{"post_deliverables"}}, &agent)
 	var task store.Task
 	e.do("POST", "/tasks", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, &task)
-	reg := func(priority int, labels ...string) *store.Runner {
+	regN := func(priority, concurrency int, labels ...string) *store.Runner {
 		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, priority, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
-		r, _, err := e.store.RegisterRunner(ctx, tok, "r", "t", "p", nil, 1)
+		r, _, err := e.store.RegisterRunner(ctx, tok, "r", "t", "p", nil, concurrency)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,13 +408,15 @@ func TestRunnerPriority(t *testing.T) {
 		}
 		return r
 	}
-	job := func(labels ...string) *store.RunnerJob {
-		j, err := e.store.CreateRunnerJob(ctx, store.NewRunnerJob{OrgID: org.ID, TaskID: task.ID, Labels: labels, Payload: map[string]any{}})
+	reg := func(priority int, labels ...string) *store.Runner { return regN(priority, 1, labels...) }
+	jobM := func(match string, labels ...string) *store.RunnerJob {
+		j, err := e.store.CreateRunnerJob(ctx, store.NewRunnerJob{OrgID: org.ID, TaskID: task.ID, Labels: labels, LabelMatch: match, Payload: map[string]any{}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return j
 	}
+	job := func(labels ...string) *store.RunnerJob { return jobM(store.LabelMatchAll, labels...) }
 	update := func(table string, id uuid.UUID, set map[string]any) {
 		t.Helper()
 		if _, err := e.db.Update(ctx, table, set, map[string]any{"id": id}); err != nil {
@@ -484,7 +486,22 @@ func TestRunnerPriority(t *testing.T) {
 	claims(b, newer)
 	claims(a, old)
 
-	// 9. The API.
+	// 9. The higher one matches only through label_match any.
+	a, b = reg(10, "c9x"), reg(0, "c9x", "c9y")
+	j = jobM(store.LabelMatchAny, "c9x", "c9y")
+	claims(b, nil)
+	claims(a, j)
+
+	// 10. The higher one has two slots: with one in use it is still free, so the lower one defers; with
+	// both in use the lower one takes the job.
+	a, b = regN(10, 2, "c10"), reg(0, "c10")
+	claims(a, job("c10"))
+	j = job("c10")
+	claims(b, nil)
+	claims(a, j)
+	claims(b, job("c10"))
+
+	// 11. The API.
 	var r store.Runner
 	for _, bad := range []any{101, -101, "high", 1.5} {
 		if code := e.do("PATCH", "/runners/"+a.ID.String(), map[string]any{"priority": bad}, nil); code != http.StatusBadRequest {
