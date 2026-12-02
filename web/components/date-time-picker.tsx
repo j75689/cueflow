@@ -2,7 +2,7 @@
 
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { cx, inputBase } from "./cx";
+import { cx, inputBase, tap } from "./cx";
 import { Popover } from "./popover";
 import { Select } from "./select";
 
@@ -231,7 +231,7 @@ export function DateTimePicker({
                 type="button"
                 aria-label="Previous month"
                 onClick={() => setFocus(addMonths(focus, -1))}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-fg-3 hover:bg-subtle hover:text-fg"
+                className={cx("flex h-7 w-7 items-center justify-center rounded-md text-fg-3 hover:bg-subtle hover:text-fg", tap)}
               >
                 ‹
               </button>
@@ -242,7 +242,7 @@ export function DateTimePicker({
                 type="button"
                 aria-label="Next month"
                 onClick={() => setFocus(addMonths(focus, 1))}
-                className="flex h-7 w-7 items-center justify-center rounded-md text-fg-3 hover:bg-subtle hover:text-fg"
+                className={cx("flex h-7 w-7 items-center justify-center rounded-md text-fg-3 hover:bg-subtle hover:text-fg", tap)}
               >
                 ›
               </button>
@@ -328,7 +328,7 @@ export function DateTimePicker({
                     }
                   }}
                   placeholder="HH:MM"
-                  className="ml-auto h-8 w-[4.5rem] rounded-md border border-line bg-canvas px-2 text-center text-sm tabular-nums text-fg focus:border-indigo-500 focus:outline-none"
+                  className="ml-auto h-8 w-[4.5rem] rounded-md border border-line bg-canvas px-2 text-center text-sm tabular-nums text-fg max-md:text-base focus:border-indigo-500 focus:outline-none"
                 />
               </div>
             )}

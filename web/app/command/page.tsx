@@ -102,7 +102,7 @@ export default function CommandPage() {
               }}
               rows={4}
               placeholder="Tell your agents what to do…"
-              className="w-full resize-y border-0 bg-transparent p-0 text-[15px] leading-relaxed text-fg placeholder:text-fg-4 focus:outline-none focus:ring-0"
+              className="w-full resize-y border-0 bg-transparent p-0 text-[15px] leading-relaxed text-fg max-md:text-base placeholder:text-fg-4 focus:outline-none focus:ring-0"
             />
           </div>
         </div>
