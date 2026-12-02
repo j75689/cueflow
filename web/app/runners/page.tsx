@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useDialog } from "@/components/dialog";
 import { TagInput } from "@/components/inputs";
 import { useServerEvent, useToast } from "@/components/providers";
@@ -12,6 +12,7 @@ import {
   ErrorBox,
   Field,
   Icon,
+  Input,
   Loading,
   Modal,
   PageHeader,
@@ -92,6 +93,7 @@ export default function RunnersPage() {
               >
                 <span>Runner</span>
                 <span>Labels</span>
+                <span>Priority</span>
                 <span>Load</span>
                 <span className="text-right">Active</span>
               </div>
@@ -133,6 +135,11 @@ export default function RunnersPage() {
                       onChange={(labels) => void patch(r, { labels })}
                       placeholder="Add label"
                     />
+                    <PriorityInput
+                      key={`${r.id}:${r.priority}`}
+                      runner={r}
+                      onSave={(priority) => void patch(r, { priority })}
+                    />
                     <div className="flex items-center gap-4 md:contents">
                       <div className="min-w-0 flex-1 text-xs text-fg-3 tabular-nums">
                         <span className="font-medium text-fg">{r.running_jobs}</span> / {r.max_concurrency} running
@@ -166,8 +173,44 @@ export default function RunnersPage() {
   );
 }
 
-// grid lays out the list's header and rows as Runner | Labels | Load | Active from md up.
-const grid = "px-4 md:grid-cols-[minmax(15rem,1fr)_minmax(0,1.6fr)_7.5rem_9.5rem] md:items-center md:gap-6";
+// grid lays out the list's header and rows as Runner | Labels | Priority | Load | Active from md up.
+const grid = "px-4 md:grid-cols-[minmax(15rem,1fr)_minmax(0,1.6fr)_5rem_7.5rem_9.5rem] md:items-center md:gap-6";
+
+// Runner priorities, as the server checks them (store.MinRunnerPriority..MaxRunnerPriority).
+const MIN_PRIORITY = -100;
+const MAX_PRIORITY = 100;
+
+const validPriority = (n: number) => Number.isInteger(n) && n >= MIN_PRIORITY && n <= MAX_PRIORITY;
+
+// PriorityInput saves a runner's priority on blur or Enter, and reverts a value that is invalid or unchanged.
+function PriorityInput({ runner, onSave }: { runner: Runner; onSave: (n: number) => void }) {
+  const [value, setValue] = useState(runner.priority.toString());
+  const save = (input: HTMLInputElement) => {
+    const n = Number(value.trim());
+    if (input.validity.badInput || value.trim() === "" || !validPriority(n) || n === runner.priority) {
+      setValue(runner.priority.toString());
+      return;
+    }
+    onSave(n);
+  };
+  return (
+    <Input
+      type="number"
+      min={MIN_PRIORITY}
+      max={MAX_PRIORITY}
+      step={1}
+      className="w-20"
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onBlur={(e) => save(e.currentTarget)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+      title="A higher priority is offered a matching job first"
+      aria-label={`Priority of ${runner.name}`}
+    />
+  );
+}
 
 function Sep() {
   return <span className="mx-1.5 text-line-strong">·</span>;
@@ -176,17 +219,26 @@ function Sep() {
 function AddRunner({ open, onClose }: { open: boolean; onClose: () => void }) {
   const toast = useToast();
   const [labels, setLabels] = useState<string[]>(["claude-code"]);
+  const [priority, setPriority] = useState("0");
+  const priorityRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [reg, setReg] = useState<RunnerRegistration | null>(null);
 
   const close = () => {
     setReg(null);
+    setPriority("0");
     onClose();
   };
   const create = async () => {
+    // A partly typed number ("-", "1e") reads as "", so badInput tells it apart from an empty field (0).
+    const n = Number(priority.trim() || "0");
+    if (priorityRef.current?.validity.badInput || !validPriority(n)) {
+      toast.error(`Priority must be a whole number from ${MIN_PRIORITY} to ${MAX_PRIORITY}`);
+      return;
+    }
     setBusy(true);
     try {
-      setReg(await api.createRunnerRegistration({ labels }));
+      setReg(await api.createRunnerRegistration({ labels, priority: n }));
     } catch (e) {
       toast.error(e);
     } finally {
@@ -223,6 +275,21 @@ function AddRunner({ open, onClose }: { open: boolean; onClose: () => void }) {
             help="A Runner pool connector asks for labels; a runner needs all of them, or one of them when the pool matches any."
           >
             <TagInput value={labels} onChange={setLabels} placeholder="Add label" />
+          </Field>
+          <Field
+            label="Priority"
+            help="Optional. Among runners that match a job, a higher priority is offered it first; a lower one takes it when the higher ones are busy, offline or inactive. Default 0."
+          >
+            <Input
+              type="number"
+              min={MIN_PRIORITY}
+              max={MAX_PRIORITY}
+              step={1}
+              className="w-28"
+              ref={priorityRef}
+              value={priority}
+              onChange={(e) => setPriority(e.target.value)}
+            />
           </Field>
         </div>
       ) : (

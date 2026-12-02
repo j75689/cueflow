@@ -60,6 +60,11 @@ CueFlow or one running elsewhere.
    ```
 3. Under **Connectors**, add a **Runner pool** (label `claude-code`) and select it as an agent's *Runtime*. With
    several labels, *Match labels* decides whether a runner needs all of them (`all`, the default) or one (`any`).
+   When several runners match, set a higher **Priority** (Runners page, -100..100, default 0) on the machine that
+   should take the work first. A lower-priority runner takes a job only while every higher one is at its concurrency
+   limit, offline or disabled, or once the job has waited 30 s. A higher runner with a free slot holds back every job
+   it matches, so with a burst the lower one gets the rest after the higher one fills up. Keep the preferred
+   runner's `poll_interval` at 30 s or less.
 
 Local policy wins: the runner's own `runner.json` can only narrow what the server asks for (allowed presets, no web,
 which command to run, which ACP login to use), and `cueflow runner status` checks the connection. Revoking a runner in

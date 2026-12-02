@@ -137,7 +137,7 @@ func TestRunnerJobMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := func(labels ...string) *store.Runner {
-		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, time.Minute)
+		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, 0, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -171,7 +171,7 @@ func TestRunnerJobLabelMatch(t *testing.T) {
 	var task store.Task
 	e.do("POST", "/tasks", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, &task)
 	reg := func(labels ...string) *store.Runner {
-		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, time.Minute)
+		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, 0, time.Minute)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -308,7 +308,7 @@ func TestRunnerBehindAccessProxy(t *testing.T) {
 func TestRunnerReportsVersionAndConcurrency(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	tok, _, err := e.store.CreateRegistration(ctx, []string{"fake"}, nil, time.Minute)
+	tok, _, err := e.store.CreateRegistration(ctx, []string{"fake"}, nil, 0, time.Minute)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -380,5 +380,172 @@ func TestRunnerReportsVersionAndConcurrency(t *testing.T) {
 	}
 	if patched.Name != "renamed" || patched.MaxConcurrency != 1 {
 		t.Fatalf("PATCH must not set max_concurrency: %+v", patched)
+	}
+}
+
+// A job goes to the highest-priority runner that could take it now (active, online, matching, with a free
+// slot); a lower one takes it when no such runner exists or once the job waited RunnerPriorityGrace. Equal
+// priorities race as before, and runners still take the oldest job they may.
+func TestRunnerPriority(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	org, _ := e.store.DefaultOrg(ctx)
+	var agent store.Agent
+	e.do("POST", "/agents", map[string]any{"name": "A", "slug": "a", "capabilities": []string{"post_deliverables"}}, &agent)
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, &task)
+	regN := func(priority, concurrency int, labels ...string) *store.Runner {
+		tok, _, err := e.store.CreateRegistration(ctx, labels, nil, priority, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _, err := e.store.RegisterRunner(ctx, tok, "r", "t", "p", nil, concurrency)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.Priority != priority {
+			t.Fatalf("registered with priority %d, runner has %d", priority, r.Priority)
+		}
+		return r
+	}
+	reg := func(priority int, labels ...string) *store.Runner { return regN(priority, 1, labels...) }
+	jobM := func(match string, labels ...string) *store.RunnerJob {
+		j, err := e.store.CreateRunnerJob(ctx, store.NewRunnerJob{OrgID: org.ID, TaskID: task.ID, Labels: labels, LabelMatch: match, Payload: map[string]any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return j
+	}
+	job := func(labels ...string) *store.RunnerJob { return jobM(store.LabelMatchAll, labels...) }
+	update := func(table string, id uuid.UUID, set map[string]any) {
+		t.Helper()
+		if _, err := e.db.Update(ctx, table, set, map[string]any{"id": id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	claims := func(r *store.Runner, want *store.RunnerJob) {
+		t.Helper()
+		got, err := e.store.ClaimRunnerJob(ctx, r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case want == nil && got != nil:
+			t.Fatalf("priority %d runner claimed %v, want none", r.Priority, got.Labels)
+		case want != nil && (got == nil || got.ID != want.ID):
+			t.Fatalf("priority %d runner claimed %+v, want the %v job", r.Priority, got, want.Labels)
+		}
+	}
+
+	// 1. Both match with free slots: the higher one gets it.
+	a, b := reg(10, "c1"), reg(0, "c1")
+	j := job("c1")
+	claims(b, nil)
+	claims(a, j)
+
+	// 2. The higher one is at its concurrency limit.
+	a, b = reg(10, "c2"), reg(0, "c2")
+	claims(a, job("c2"))
+	claims(b, job("c2"))
+
+	// 3. The higher one is offline.
+	a, b = reg(10, "c3"), reg(0, "c3")
+	update("runners", a.ID, map[string]any{"last_seen_at": time.Now().Add(-store.RunnerOnlineWindow - time.Minute)})
+	claims(b, job("c3"))
+
+	// 4. The higher one is inactive.
+	a, b = reg(10, "c4"), reg(0, "c4")
+	update("runners", a.ID, map[string]any{"is_active": false})
+	claims(b, job("c4"))
+
+	// 5. The higher one looks free, but the job has waited past the grace.
+	_, b = reg(10, "c5"), reg(0, "c5")
+	j = job("c5")
+	claims(b, nil)
+	update("runner_jobs", j.ID, map[string]any{"created_at": time.Now().Add(-store.RunnerPriorityGrace - time.Second)})
+	claims(b, j)
+
+	// 6. The higher one does not match: other labels, or another org.
+	_, b = reg(10, "x6"), reg(0, "c6")
+	claims(b, job("c6"))
+	a, b = reg(10, "c6o"), reg(0, "c6o")
+	other := []uuid.UUID{uuid.New()}
+	if _, err := e.store.UpdateRunner(ctx, a.ID, store.RunnerPatch{OrgIDs: &other}); err != nil {
+		t.Fatal(err)
+	}
+	claims(b, job("c6o"))
+
+	// 7. Equal priority: the first to claim wins, as before.
+	a, b = reg(0, "c7"), reg(0, "c7")
+	claims(b, job("c7"))
+	claims(a, job("c7"))
+
+	// 8. Oldest first: b passes over the old job it defers to a and takes a newer one a cannot match.
+	a, b = reg(10, "c8"), reg(0, "c8", "n8")
+	old, newer := job("c8"), job("c8", "n8")
+	claims(b, newer)
+	claims(a, old)
+
+	// 9. The higher one matches only through label_match any.
+	a, b = reg(10, "c9x"), reg(0, "c9x", "c9y")
+	j = jobM(store.LabelMatchAny, "c9x", "c9y")
+	claims(b, nil)
+	claims(a, j)
+
+	// 10. The higher one has two slots: with one in use it is still free, so the lower one defers; with
+	// both in use the lower one takes the job.
+	a, b = regN(10, 2, "c10"), reg(0, "c10")
+	claims(a, job("c10"))
+	j = job("c10")
+	claims(b, nil)
+	claims(a, j)
+	claims(b, job("c10"))
+
+	// 11. The API.
+	var r store.Runner
+	for _, bad := range []any{101, -101, "high", 1.5} {
+		if code := e.do("PATCH", "/runners/"+a.ID.String(), map[string]any{"priority": bad}, nil); code != http.StatusBadRequest {
+			t.Fatalf("PATCH priority %v: %d, want 400", bad, code)
+		}
+	}
+	if code := e.do("PATCH", "/runners/"+uuid.New().String(), map[string]any{"priority": 5}, nil); code != http.StatusNotFound {
+		t.Fatalf("PATCH an unknown runner: %d, want 404", code)
+	}
+	if code := e.do("PATCH", "/runners/"+a.ID.String(), map[string]any{"priority": 5}, &r); code != http.StatusOK || r.Priority != 5 {
+		t.Fatalf("PATCH priority 5: %d %d", code, r.Priority)
+	}
+	var list []store.Runner
+	e.do("GET", "/runners", nil, &list)
+	found := false
+	for _, x := range list {
+		if x.ID == a.ID {
+			found = x.Priority == 5
+		}
+	}
+	if !found {
+		t.Fatal("GET /runners does not show priority 5")
+	}
+	register := func(body map[string]any) (*store.Runner, int) {
+		var out struct {
+			Token string `json:"token"`
+		}
+		code := e.do("POST", "/runners/registrations", body, &out)
+		if code != http.StatusCreated {
+			return nil, code
+		}
+		r, _, err := e.store.RegisterRunner(ctx, out.Token, "r", "t", "p", nil, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r, code
+	}
+	if r, code := register(map[string]any{"priority": -7}); r == nil || r.Priority != -7 {
+		t.Fatalf("registration with priority -7: %d %+v", code, r)
+	}
+	if r, code := register(map[string]any{}); r == nil || r.Priority != 0 {
+		t.Fatalf("registration without priority: %d %+v", code, r)
+	}
+	if _, code := register(map[string]any{"priority": 101}); code != http.StatusBadRequest {
+		t.Fatalf("registration with priority 101: %d, want 400", code)
 	}
 }

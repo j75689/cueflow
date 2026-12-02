@@ -237,11 +237,11 @@ export const api = {
   revokeAgentToken: (id: string, tokenId: string) => request<void>("DELETE", `/agents/${id}/tokens/${tokenId}`),
 
   listRunners: () => request<Runner[]>("GET", "/runners"),
-  createRunnerRegistration: (body: { labels: string[]; org_ids?: string[] }) =>
+  createRunnerRegistration: (body: { labels: string[]; org_ids?: string[]; priority?: number }) =>
     request<RunnerRegistration>("POST", "/runners/registrations", body),
   updateRunner: (
     id: string,
-    body: Partial<Pick<Runner, "name" | "labels" | "org_ids" | "is_active">>,
+    body: Partial<Pick<Runner, "name" | "labels" | "org_ids" | "is_active" | "priority">>,
   ) => request<Runner>("PATCH", `/runners/${id}`, body),
   deleteRunner: (id: string) => request<void>("DELETE", `/runners/${id}`),
   taskRunnerJobs: (id: string) => request<RunnerJob[]>("GET", `/tasks/${id}/runner-jobs`),
