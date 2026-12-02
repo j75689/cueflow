@@ -126,6 +126,17 @@ function Board() {
     // Re-measure when the board first renders and when the filter chips (one per agent) may wrap.
   }, [tasks.data === undefined, showCanceled, agents.data?.length, listMode]);
 
+  // Scroll only the board sideways to a column, never the page: scrollIntoView would also move the
+  // window and tuck the column header under the mobile top bar.
+  function jumpTo(key: string) {
+    const el = boardRef.current;
+    const col = el?.querySelector(`[data-column="${key}"]`);
+    if (!el || !col) return;
+    const pad = parseFloat(getComputedStyle(el).scrollPaddingLeft) || 0;
+    const left = el.scrollLeft + col.getBoundingClientRect().left - el.getBoundingClientRect().left - pad;
+    el.scrollTo({ left, behavior: "smooth" });
+  }
+
   // Scroll the board sideways while a card is held near its left or right edge.
   function autoScroll(e: DragEvent) {
     const el = boardRef.current;
@@ -286,15 +297,7 @@ function Board() {
       {!listMode && tasks.data && (
         <div className="mb-3 flex gap-1.5 overflow-x-auto md:hidden [&>*]:shrink-0" role="group" aria-label="Jump to column">
           {columns.map((col) => (
-            <FilterChip
-              key={col.key}
-              active={false}
-              onClick={() =>
-                boardRef.current
-                  ?.querySelector(`[data-column="${col.key}"]`)
-                  ?.scrollIntoView({ inline: "start", block: "nearest", behavior: "smooth" })
-              }
-            >
+            <FilterChip key={col.key} onClick={() => jumpTo(col.key)}>
               <span className={cx("h-2 w-2 shrink-0 rounded-full", col.dot)} aria-hidden />
               {col.label}
               <span className="tabular-nums text-fg-3">{byColumn[col.key]?.length ?? 0}</span>
@@ -317,7 +320,7 @@ function Board() {
         <div
           ref={boardRef}
           onDragOverCapture={autoScroll}
-          className="-mx-4 flex flex-1 gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4"
+          className="-mx-4 flex flex-1 gap-3 overflow-x-auto px-4 pb-4 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8 max-md:snap-x max-md:snap-mandatory max-md:scroll-px-4 max-md:sm:scroll-px-6"
           style={boardHeight ? { height: boardHeight, flex: "none" } : undefined}
         >
           {columns.map((col) => {

@@ -49,7 +49,8 @@ export function sortFinished(a: Task, b: Task) {
   return (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at);
 }
 
-export function FilterChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+// Without active the chip is a one-shot action and carries no pressed state.
+export function FilterChip({ active, onClick, children }: { active?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       onClick={onClick}
