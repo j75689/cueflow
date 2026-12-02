@@ -326,7 +326,9 @@ set here.
 job goes to the highest-priority runner that could take it now: active, online, matching the job's labels and org,
 and with fewer running jobs than its `max_concurrency`. A lower-priority runner skips the job while such a runner
 exists and takes the next oldest job it may instead. When the higher-priority runners are busy, offline or inactive,
-the lower one takes the job on its next poll. The deferral ends once the job has been queued for 30 s
+the lower one takes the job on its next poll. The free slots are not counted against the queue: a higher-priority
+runner with one free slot holds back every job it matches, so with a burst of jobs the lower one gets the rest only
+after the higher one has filled its slots. The deferral ends once the job has been queued for 30 s
 (`RunnerPriorityGrace`), so a runner that crashed but still counts as online delays a job by at most that. Equal
 priorities behave as before (the first to claim wins), and job order stays oldest first. A preferred runner whose
 `poll_interval` is above 30 s can lose jobs to lower-priority runners, so keep it at the default 20 s or 0.
