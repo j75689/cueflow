@@ -333,6 +333,19 @@ after the higher one has filled its slots. The deferral ends once the job has be
 priorities behave as before (the first to claim wins), and job order stays oldest first. A preferred runner whose
 `poll_interval` is above 30 s can lose jobs to lower-priority runners, so keep it at the default 20 s or 0.
 
+```bash
+# prefer the M4 mini: set its priority (the M3 Air keeps the default 0 and takes over when the M4 is busy or gone)
+curl -X PATCH "$CUEFLOW/api/v1/runners/$RUNNER_ID" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"priority":10}'
+# a runner registered from this token starts at priority -5
+curl -X POST "$CUEFLOW/api/v1/runners/registrations" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"labels":["claude-code"],"priority":-5}'
+```
+
+Upgrading: migration `0028_runner_priority` adds `priority` to `runners` and `runner_registrations` at startup (default 0
+for every existing runner, so nothing changes until you set one). The runner binary needs no update: priority is set on
+the server, like labels and `is_active`.
+
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | GET | `/runners` | | → `[Runner]` |

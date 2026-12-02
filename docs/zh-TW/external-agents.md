@@ -44,7 +44,7 @@ claude mcp add --transport http cueflow http://localhost:3000/mcp \
    ```
 3. 在 **Connectors** 新增 **Runner pool**（標籤 `claude-code`），再把它選為 agent 的 *Runtime*。有多個標籤時，
    *Match labels* 決定 Runner 要全部都有（`all`，預設）還是有其中一個就好（`any`）。
-   多台 Runner 都符合時，在 Runners 頁面把應該優先接工作的機器的 **Priority** 調高（-100..100，預設 0）。較低優先的
+   多台 Runner 都符合時，在 Runners 頁面（或 *Add runner* 的選填 Priority 欄位）把應該優先接工作的機器的 **Priority** 調高（-100..100，預設 0；升級前就存在的 Runner 為 0）。較低優先的
    Runner 只在較高優先的都已達並行上限、離線或停用時，或 job 已等待 30 秒後才會接手。較高優先的 Runner 只要還有一個空位，
    就會保留所有它符合的 job，所以一次湧入多個 job 時，較低優先的要等較高優先的額滿後才接手其餘的。優先的 Runner 的 `poll_interval` 請保持在 30 秒以內。
 
