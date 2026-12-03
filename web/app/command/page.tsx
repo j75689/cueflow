@@ -113,12 +113,12 @@ export default function CommandPage() {
             value={agentId}
             onChange={setAgentId}
             allowNone={false}
-            className="h-8 w-auto min-w-[10rem] py-1 text-xs"
+            className="h-8 w-auto min-w-[10rem] py-1 text-xs pointer-coarse:h-10"
           />
           <Select
             value={priority}
             onChange={(e) => setPriority(e.target.value as TaskPriority)}
-            className="h-8 w-auto py-1 text-xs"
+            className="h-8 w-auto py-1 text-xs pointer-coarse:h-10"
             aria-label="Priority"
           >
             {PRIORITIES.map((p) => (
