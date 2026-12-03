@@ -33,6 +33,7 @@ import {
   Select,
   Textarea,
   Toggle,
+  tap,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtRelative, fmtTime } from "@/lib/format";
@@ -192,6 +193,7 @@ export default function SchedulesPage() {
                           <Button
                             size="sm"
                             variant="secondary"
+                            className={tap}
                             onClick={() => void runNow(s)}
                           >
                             <Icon name="play" className="h-3.5 w-3.5" /> Run now
@@ -199,6 +201,7 @@ export default function SchedulesPage() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            className={tap}
                             onClick={() => setEditing(s)}
                           >
                             Edit
@@ -206,6 +209,7 @@ export default function SchedulesPage() {
                           <Button
                             size="sm"
                             variant="ghost"
+                            className={tap}
                             onClick={() => void remove(s)}
                             aria-label="Delete"
                           >
