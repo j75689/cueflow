@@ -186,12 +186,16 @@ export function StringListInput({
   onChange,
   placeholder,
   disabled,
+  inputMode,
 }: {
   value: string[];
   onChange: (v: string[]) => void;
   placeholder?: string;
   disabled?: boolean;
+  // "url" also turns off autocapitalize, autocorrect and spellcheck.
+  inputMode?: "url";
 }) {
+  const url = inputMode === "url";
   return (
     <div className="space-y-1.5">
       {value.map((v, i) => (
@@ -200,6 +204,10 @@ export function StringListInput({
             value={v}
             disabled={disabled}
             placeholder={placeholder}
+            inputMode={inputMode}
+            autoCapitalize={url ? "off" : undefined}
+            autoCorrect={url ? "off" : undefined}
+            spellCheck={url ? false : undefined}
             onChange={(e) => onChange(value.map((x, j) => (j === i ? e.target.value : x)))}
           />
           <Button

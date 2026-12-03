@@ -84,11 +84,12 @@ export default function RunnersPage() {
               hint="Add one, then run the command it shows on the machine that should do the work."
             />
           ) : (
-            <>
+            // Below 50.25rem (the fixed columns plus about 108px of labels; md to ~1090px with the sidebar) the list scrolls here, not the page.
+            <div className="overflow-x-auto">
               <div
                 className={cx(
                   grid,
-                  "hidden border-b border-line py-2 text-[11px] font-medium tracking-wider text-fg-4 uppercase md:grid",
+                  "hidden border-b border-line py-2 text-[11px] font-medium tracking-wider text-fg-4 uppercase md:grid md:min-w-[50.25rem]",
                 )}
               >
                 <span>Runner</span>
@@ -97,7 +98,7 @@ export default function RunnersPage() {
                 <span>Load</span>
                 <span className="text-right">Active</span>
               </div>
-              <ul className="divide-y divide-line">
+              <ul className="divide-y divide-line md:min-w-[50.25rem]">
                 {runners.data.map((r) => (
                   <li
                     key={r.id}
@@ -155,7 +156,7 @@ export default function RunnersPage() {
                         <button
                           type="button"
                           onClick={() => void revoke(r)}
-                          className="h-7 rounded-md border border-transparent px-2.5 text-xs font-medium text-fg-3 transition-colors hover:border-red-500/25 hover:bg-red-500/10 hover:text-red-600 focus-visible:border-red-500/25 focus-visible:bg-red-500/10 focus-visible:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:hover:text-red-300 dark:focus-visible:text-red-300"
+                          className="h-7 rounded-md border border-transparent px-2.5 pointer-coarse:h-10 text-xs font-medium text-fg-3 transition-colors hover:border-red-500/25 hover:bg-red-500/10 hover:text-red-600 focus-visible:border-red-500/25 focus-visible:bg-red-500/10 focus-visible:text-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500 dark:hover:text-red-300 dark:focus-visible:text-red-300"
                         >
                           Revoke
                         </button>
@@ -164,7 +165,7 @@ export default function RunnersPage() {
                   </li>
                 ))}
               </ul>
-            </>
+            </div>
           )}
         </Card>
       )}

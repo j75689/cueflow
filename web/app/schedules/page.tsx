@@ -33,6 +33,7 @@ import {
   Select,
   Textarea,
   Toggle,
+  tap,
 } from "@/components/ui";
 import { api } from "@/lib/api";
 import { fmtRelative, fmtTime } from "@/lib/format";
@@ -145,64 +146,76 @@ export default function SchedulesPage() {
                   return (
                     <li
                       key={s.id}
-                      className="flex flex-wrap items-center gap-3 px-4 py-3"
+                      className="flex flex-col gap-2 px-4 py-3 md:flex-row md:flex-wrap md:items-center md:gap-3"
                     >
-                      <Toggle
-                        checked={s.is_active}
-                        onChange={(v) => void toggle(s, v)}
-                      />
-                      <AgentAvatar agent={a} size="sm" />
-                      <div className="min-w-0 flex-1">
-                        <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
-                          <button
-                            onClick={() => setEditing(s)}
-                            className="truncate hover:underline"
+                      {/* Below md: toggle, avatar and name on one line, then times and actions. */}
+                      <div className="flex min-w-0 items-center gap-3 md:contents">
+                        <Toggle
+                          checked={s.is_active}
+                          onChange={(v) => void toggle(s, v)}
+                        />
+                        <AgentAvatar agent={a} size="sm" />
+                        <div className="min-w-0 flex-1">
+                          <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-fg">
+                            <button
+                              onClick={() => setEditing(s)}
+                              className="max-w-full truncate hover:underline"
+                              title={s.name || s.task_title}
+                            >
+                              {s.name || s.task_title}
+                            </button>
+                            {s.created_by === "agent" && (
+                              <Pill className="bg-violet-500/10 text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">
+                                created by agent
+                              </Pill>
+                            )}
+                          </p>
+                          <p
+                            className="truncate text-xs text-fg-3"
+                            title={`${s.cron_expr} (${s.timezone}) → “${s.task_title}” for ${a?.name ?? "unassigned"}`}
                           >
-                            {s.name || s.task_title}
-                          </button>
-                          {s.created_by === "agent" && (
-                            <Pill className="bg-violet-500/10 text-violet-700 dark:bg-violet-400/10 dark:text-violet-300">
-                              created by agent
-                            </Pill>
-                          )}
-                        </p>
-                        <p className="truncate text-xs text-fg-3">
-                          <code className="font-mono">{s.cron_expr}</code> (
-                          {s.timezone}) → “{s.task_title}” for{" "}
-                          {a?.name ?? "unassigned"}
-                        </p>
+                            <code className="font-mono">{s.cron_expr}</code> (
+                            {s.timezone}) → “{s.task_title}” for{" "}
+                            {a?.name ?? "unassigned"}
+                          </p>
+                        </div>
                       </div>
-                      <div className="text-right text-xs text-fg-3">
-                        <p title={fmtTime(s.next_run_at)}>
-                          {s.is_active && s.next_run_at
-                            ? `next ${fmtRelative(s.next_run_at)}`
-                            : "paused"}
-                        </p>
-                        <p>last {fmtRelative(s.last_run_at)}</p>
-                      </div>
-                      <div className="flex gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          onClick={() => void runNow(s)}
-                        >
-                          <Icon name="play" className="h-3.5 w-3.5" /> Run now
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => setEditing(s)}
-                        >
-                          Edit
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => void remove(s)}
-                          aria-label="Delete"
-                        >
-                          <Icon name="trash" className="h-3.5 w-3.5" />
-                        </Button>
+                      <div className="flex flex-wrap items-center justify-between gap-2 md:contents">
+                        <div className="text-xs text-fg-3 md:text-right">
+                          <p title={fmtTime(s.next_run_at)}>
+                            {s.is_active && s.next_run_at
+                              ? `next ${fmtRelative(s.next_run_at)}`
+                              : "paused"}
+                          </p>
+                          <p>last {fmtRelative(s.last_run_at)}</p>
+                        </div>
+                        <div className="flex gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            className={tap}
+                            onClick={() => void runNow(s)}
+                          >
+                            <Icon name="play" className="h-3.5 w-3.5" /> Run now
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className={tap}
+                            onClick={() => setEditing(s)}
+                          >
+                            Edit
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            className={tap}
+                            onClick={() => void remove(s)}
+                            aria-label="Delete"
+                          >
+                            <Icon name="trash" className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
                     </li>
                   );
