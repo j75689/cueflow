@@ -349,6 +349,7 @@ export function PostEditor({
               <StringListInput
                 value={draft.media_urls}
                 disabled={readOnly}
+                inputMode="url"
                 placeholder="https://…/image.jpg"
                 onChange={(v) => set("media_urls", v)}
               />
