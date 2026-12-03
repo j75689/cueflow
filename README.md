@@ -94,6 +94,8 @@ Capabilities and tools, the task state machine, delegation and guardrails: [docs
 
 - **Dashboard**: Command, Board, Agents, Deliverables, Schedules, Connectors, Runners and Usage, embedded in the
   server binary. The Board also has a List view for moving or deleting many cards at once.
+  It works on a phone from 360px wide: the Board scrolls one column at a time with a row of jump chips, and a
+  task's status is changed from the task view (Run/Stop and the Status select), as there is no drag and drop on touch.
 - **MCP endpoint**: other agents (Claude Code, Codex...) can list, create, comment on, run and stop tasks and read
   deliverables through CueFlow's own MCP server. Approving stays in the dashboard.
 - **REST API**: everything the dashboard does, with a bearer token. [docs/api.md](docs/api.md)

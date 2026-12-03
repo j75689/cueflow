@@ -49,7 +49,8 @@ export function sortFinished(a: Task, b: Task) {
   return (b.completed_at ?? b.updated_at).localeCompare(a.completed_at ?? a.updated_at);
 }
 
-export function FilterChip({ active, onClick, children }: { active: boolean; onClick: () => void; children: ReactNode }) {
+// Without active the chip is a one-shot action and carries no pressed state.
+export function FilterChip({ active, onClick, children }: { active?: boolean; onClick: () => void; children: ReactNode }) {
   return (
     <button
       onClick={onClick}
@@ -279,7 +280,7 @@ export function BoardList({
                   value=""
                   disabled={!!busy || running > 0}
                   onChange={(e) => void move(e.target.value as TaskStatus)}
-                  className="h-8 py-1 text-xs"
+                  className="h-8 py-1 text-xs pointer-coarse:h-10"
                 >
                   {targets.map((c) => (
                     <option key={c.key} value={c.drop!}>
@@ -291,7 +292,7 @@ export function BoardList({
               <button
                 onClick={() => void remove()}
                 disabled={!!busy}
-                className="inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
+                className="inline-flex h-8 items-center rounded-md px-2.5 text-xs font-medium pointer-coarse:h-10 text-red-600 hover:bg-red-500/10 disabled:opacity-50 dark:text-red-400"
               >
                 Delete {chosen.length}
               </button>

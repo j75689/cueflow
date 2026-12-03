@@ -147,6 +147,7 @@ export function ConnectorFields({
               input = (
                 <Input
                   type="number"
+                  inputMode="decimal"
                   value={v === null || v === undefined ? "" : String(v)}
                   placeholder={f.placeholder ?? ""}
                   onChange={(e) => set(f.key, e.target.value)}
@@ -200,6 +201,7 @@ export function ConnectorFields({
             default:
               input = (
                 <Input
+                  {...(isURLKey(f.key) && urlInput)}
                   value={(v as string) ?? ""}
                   placeholder={f.placeholder ?? ""}
                   onChange={(e) => set(f.key, e.target.value)}
@@ -214,12 +216,19 @@ export function ConnectorFields({
           <Wrapper key={f.key} className={wide ? "block md:col-span-2" : "block"}>
             <FieldLabel f={f} />
             {input}
-            {f.help && <span className="mt-1 block text-xs text-fg-3">{f.help}</span>}
+            {f.help && <span className="mt-1 block text-xs break-words text-fg-3">{f.help}</span>}
           </Wrapper>
         );
       })}
     </div>
   );
+}
+
+// URL fields get the URL keyboard without autocorrect; not type="url", whose validation would block saving.
+const urlInput = { inputMode: "url", autoCapitalize: "off", autoCorrect: "off", spellCheck: false } as const;
+
+function isURLKey(key: string) {
+  return key === "url" || key.endsWith("_url");
 }
 
 function FieldLabel({ f }: { f: FieldSpec }) {

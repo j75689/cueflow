@@ -110,6 +110,11 @@ function TaskView() {
   if (task.error && !task.data)
     return <ErrorBox onRetry={task.reload}>{task.error}</ErrorBox>;
   const t = task.data!;
+  // Run/Stop changes the task and starts or ends a run.
+  const reload = () => {
+    void task.reload();
+    void runs.reload();
+  };
 
   const deleteTask = async () => {
     if (
@@ -166,6 +171,10 @@ function TaskView() {
         </Button>
       </div>
 
+      <Card className="mb-4 p-4 md:hidden">
+        <StatusActions task={t} onPatch={patch} onReload={reload} />
+      </Card>
+
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="min-w-0 space-y-4">
           <TitleEditor value={t.title} onSave={(title) => patch({ title })} />
@@ -195,10 +204,7 @@ function TaskView() {
             task={t}
             agents={agents.data}
             onPatch={patch}
-            onReload={() => {
-              void task.reload();
-              void runs.reload();
-            }}
+            onReload={reload}
           />
           <Card>
             <CardHeader title="Agent runs" />
@@ -974,20 +980,19 @@ function Composer({
 
 /* --------------------------------- Sidebar --------------------------------- */
 
-function Sidebar({
+// StatusActions is Run/Stop and the Status select. The Sidebar holds it from md up; below md the
+// Sidebar ends up under the whole conversation, so the page shows it under the breadcrumb instead.
+function StatusActions({
   task: t,
-  agents,
   onPatch,
   onReload,
 }: {
   task: TaskDetail;
-  agents: Agent[] | undefined;
   onPatch: (b: TaskPatch, ok?: string) => Promise<void>;
   onReload: () => void;
 }) {
   const toast = useToast();
   const [busy, setBusy] = useState<"run" | "stop" | null>(null);
-  const [subOpen, setSubOpen] = useState(false);
   const statusOptions = ALL_TASK_STATUSES.filter(
     (s) => s !== "IN_PROGRESS" || t.status === "IN_PROGRESS",
   );
@@ -1018,51 +1023,73 @@ function Sidebar({
   };
 
   return (
+    <div className="space-y-3">
+      <div className="flex gap-2">
+        {t.running ? (
+          <Button
+            variant="danger"
+            className="flex-1"
+            loading={busy === "stop"}
+            onClick={stop}
+          >
+            <Icon name="stop" className="h-4 w-4" /> Stop agent
+          </Button>
+        ) : (
+          <Button
+            variant="primary"
+            className="flex-1"
+            loading={busy === "run"}
+            disabled={!t.assignee_agent_id}
+            title={
+              t.assignee_agent_id
+                ? "Start the assigned agent now"
+                : "Assign an agent first"
+            }
+            onClick={run}
+          >
+            <Icon name="play" className="h-4 w-4" /> Run now
+          </Button>
+        )}
+      </div>
+      <Field label="Status">
+        <Select
+          value={t.status}
+          disabled={t.status === "IN_PROGRESS"}
+          onChange={(e) =>
+            void onPatch({ status: e.target.value as TaskStatus })
+          }
+        >
+          {statusOptions.map((s) => (
+            <option key={s} value={s} disabled={s === "IN_PROGRESS"}>
+              {TASK_STATUS_LABEL[s]}
+            </option>
+          ))}
+        </Select>
+      </Field>
+    </div>
+  );
+}
+
+function Sidebar({
+  task: t,
+  agents,
+  onPatch,
+  onReload,
+}: {
+  task: TaskDetail;
+  agents: Agent[] | undefined;
+  onPatch: (b: TaskPatch, ok?: string) => Promise<void>;
+  onReload: () => void;
+}) {
+  const [subOpen, setSubOpen] = useState(false);
+
+  return (
     <>
       <Card>
         <div className="space-y-3 p-4">
-          <div className="flex gap-2">
-            {t.running ? (
-              <Button
-                variant="danger"
-                className="flex-1"
-                loading={busy === "stop"}
-                onClick={stop}
-              >
-                <Icon name="stop" className="h-4 w-4" /> Stop agent
-              </Button>
-            ) : (
-              <Button
-                variant="primary"
-                className="flex-1"
-                loading={busy === "run"}
-                disabled={!t.assignee_agent_id}
-                title={
-                  t.assignee_agent_id
-                    ? "Start the assigned agent now"
-                    : "Assign an agent first"
-                }
-                onClick={run}
-              >
-                <Icon name="play" className="h-4 w-4" /> Run now
-              </Button>
-            )}
+          <div className="max-md:hidden">
+            <StatusActions task={t} onPatch={onPatch} onReload={onReload} />
           </div>
-          <Field label="Status">
-            <Select
-              value={t.status}
-              disabled={t.status === "IN_PROGRESS"}
-              onChange={(e) =>
-                void onPatch({ status: e.target.value as TaskStatus })
-              }
-            >
-              {statusOptions.map((s) => (
-                <option key={s} value={s} disabled={s === "IN_PROGRESS"}>
-                  {TASK_STATUS_LABEL[s]}
-                </option>
-              ))}
-            </Select>
-          </Field>
           <Field label="Assignee">
             <AgentSelect
               agents={agents}

@@ -119,7 +119,7 @@ export function OrgSwitcher() {
       <button
         ref={ref}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 rounded-md border border-line px-2.5 py-1.5 text-left text-sm hover:bg-subtle"
+        className="flex w-full items-center gap-2 rounded-md border border-line px-2.5 py-1.5 text-left text-sm hover:bg-subtle pointer-coarse:py-2.5"
         aria-haspopup="listbox"
         aria-expanded={open}
       >
@@ -142,7 +142,7 @@ export function OrgSwitcher() {
                   setOrg(o.id);
                 }}
                 className={cx(
-                  "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-subtle",
+                  "flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-subtle pointer-coarse:py-2.5",
                   o.id === org?.id && "font-medium text-accent",
                 )}
               >
@@ -156,7 +156,7 @@ export function OrgSwitcher() {
                 setOpen(false);
                 setManage(true);
               }}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-fg-2 hover:bg-subtle"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-fg-2 hover:bg-subtle pointer-coarse:py-2.5"
             >
               <Icon name="edit" className="h-3.5 w-3.5" /> Manage orgs
             </button>
@@ -360,6 +360,7 @@ function ConcurrencyInput({
   return (
     <Input
       type="number"
+      inputMode="numeric"
       min={1}
       max={MAX_AGENT_CONCURRENCY}
       step={1}

@@ -59,7 +59,7 @@ export default function AgentsPage() {
         title="Agents"
         subtitle="Your team of AI roles. Each has a persona, a set of capabilities and its own memory. None of them can publish: drafts always wait for your review."
         actions={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => void exportTeam()} disabled={(agents.data ?? []).length === 0}>
               Export team
             </Button>
@@ -95,7 +95,7 @@ export default function AgentsPage() {
           />
         </Card>
       ) : (
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {(agents.data ?? []).map((a) => (
             <Card key={a.id} className={a.is_active ? "" : "opacity-70"}>
               <div className="flex h-full flex-col p-4">
@@ -105,6 +105,7 @@ export default function AgentsPage() {
                     <Link
                       href={`/agents/edit/?id=${a.id}`}
                       className="block truncate text-base font-semibold text-fg hover:underline"
+                      title={a.name}
                     >
                       {a.name}
                     </Link>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { AgentAvatar, defaultTimezone } from "@/components/agents";
 import { useServerEvent } from "@/components/providers";
-import { Card, CardHeader, EmptyState, ErrorBox, Icon, Loading, PageHeader, Pill, cx } from "@/components/ui";
+import { Card, CardHeader, EmptyState, ErrorBox, Icon, Loading, PageHeader, Pill, cx, tap } from "@/components/ui";
 import { api } from "@/lib/api";
 import { useAsync, useDebouncedCallback } from "@/lib/hooks";
 import type { Usage, UsageDay } from "@/lib/types";
@@ -58,6 +58,7 @@ export default function UsagePage() {
                 onClick={() => setDays(p)}
                 className={cx(
                   "rounded-md px-3 py-1 text-sm font-medium transition-colors",
+                  tap,
                   days === p
                     ? "bg-inverse text-on-inverse"
                     : "text-fg-2 hover:text-fg",
@@ -143,7 +144,7 @@ function UsageBody({ u, days }: { u: Usage; days: number }) {
         </div>
       </Card>
 
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card>
           <CardHeader title="By model / connector" />
           <ShareTable
@@ -196,7 +197,7 @@ function UsageBody({ u, days }: { u: Usage; days: number }) {
         </Card>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-[1fr_2fr]">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[1fr_2fr]">
         <div className="space-y-6">
           <Card>
             <CardHeader title="By org" />
@@ -376,7 +377,7 @@ function DailyChart({ daily }: { daily: UsageDay[] }) {
         <button
           type="button"
           onClick={() => setShowTable((v) => !v)}
-          className="text-fg-3 underline-offset-2 hover:text-fg hover:underline"
+          className={cx("text-fg-3 underline-offset-2 hover:text-fg hover:underline", tap)}
         >
           {showTable ? "Show chart" : "Show table"}
         </button>
