@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.9.0](https://github.com/j75689/cueflow/compare/v1.8.0...v1.9.0) (2026-12-04)
+
+
+### Features
+
+* **runners:** prefer higher-priority runners for a job ([#146](https://github.com/j75689/cueflow/issues/146)) ([30d6e3b](https://github.com/j75689/cueflow/commit/30d6e3be7c41c16b6996d38db7ca781ca56446d5))
+* **web:** phone layout for the board and task view ([#151](https://github.com/j75689/cueflow/issues/151)) ([968680d](https://github.com/j75689/cueflow/commit/968680db2cc9d84f6a85c6adcd09991782bfc3ba))
+* **web:** stack list rows and editors on phones ([#152](https://github.com/j75689/cueflow/issues/152)) ([6e858da](https://github.com/j75689/cueflow/commit/6e858da39e7fa650d026873d63ae1ff35328a933))
+* **web:** touch-size shared controls and scrollable modals ([#150](https://github.com/j75689/cueflow/issues/150)) ([eed55aa](https://github.com/j75689/cueflow/commit/eed55aa275d61574d61e92a9ad3c5bd0fdcdbe0c))
+
+
+### Documentation
+
+* describe the dashboard on a phone ([#153](https://github.com/j75689/cueflow/issues/153)) ([05d5882](https://github.com/j75689/cueflow/commit/05d58822b4655ae9a7dc085782b3caaaeb9a0189))
+* **runners:** add priority examples and upgrade note ([#147](https://github.com/j75689/cueflow/issues/147)) ([3afd26f](https://github.com/j75689/cueflow/commit/3afd26f4fff564d7ca88279d0ad8e202070a7a48))
+
 ## [1.8.0](https://github.com/j75689/cueflow/compare/v1.7.0...v1.8.0) (2026-11-09)
 
 
