@@ -127,9 +127,23 @@ func createForAgent(ctx context.Context, d crew.Deps, a *store.Agent) (string, m
 	if len(actions) == 1 {
 		help = fmt.Sprintf("Optional. Where the deliverable goes once a human approves it. Default: %s.", actions[0].Name)
 	}
+	if ids := builtInKindIDs(); len(ids) > 0 {
+		help += " Ignored for kinds that publish by their own step: " + strings.Join(ids, ", ") + "."
+	}
 	props := createProps()
 	props["action"] = map[string]any{"type": "string", "enum": actionNames(actions), "description": help}
 	return b.String(), crew.Obj(props, "title", "payload")
+}
+
+// builtInKindIDs are the kinds that act by themselves, so a deliverable of theirs takes no action.
+func builtInKindIDs() []string {
+	var ids []string
+	for _, k := range Kinds() {
+		if k.BuiltIn {
+			ids = append(ids, k.ID)
+		}
+	}
+	return ids
 }
 
 // pickAction is the action connector a new deliverable is preset to: the one named, else the agent's
@@ -179,13 +193,21 @@ func toolCreate(ctx context.Context, r *crew.Run, raw json.RawMessage) (string, 
 	if strings.TrimSpace(a.Title) == "" {
 		return "", errors.New("title is required")
 	}
+	taskID := r.Task.ID
+	n := New{TaskID: &taskID, Kind: a.Kind, Title: a.Title, Payload: a.Payload}
+	// A built-in kind is published by its own step on approval, never through an action connector.
+	if k, ok := KindByID(strings.TrimSpace(a.Kind)); ok && k.BuiltIn {
+		goes := fmt.Sprintf(" Once approved, kind %s is published by its own step, not through an action.", k.ID)
+		if name := strings.TrimSpace(a.Action); name != "" {
+			goes += fmt.Sprintf(" Ignored action %q.", name)
+		}
+		return create(ctx, r, n, a.Draft, goes)
+	}
 	actions := agentActions(ctx, r.Store, r.Agent)
 	action, err := pickAction(actions, a.Action)
 	if err != nil {
 		return "", err
 	}
-	taskID := r.Task.ID
-	n := New{TaskID: &taskID, Kind: a.Kind, Title: a.Title, Payload: a.Payload}
 	goes := ""
 	switch {
 	case action != nil:
@@ -194,7 +216,12 @@ func toolCreate(ctx context.Context, r *crew.Run, raw json.RawMessage) (string, 
 	case len(actions) > 1:
 		goes = " The reviewer chooses where it goes."
 	}
-	d, err := NewStore(r.Store).Create(ctx, n, ActorAgent, !a.Draft)
+	return create(ctx, r, n, a.Draft, goes)
+}
+
+// create stores the agent's new deliverable and replies with goes, where it goes once approved.
+func create(ctx context.Context, r *crew.Run, n New, draft bool, goes string) (string, error) {
+	d, err := NewStore(r.Store).Create(ctx, n, ActorAgent, !draft)
 	if err != nil {
 		return "", err
 	}
