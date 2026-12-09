@@ -152,6 +152,12 @@ function AgentEditor() {
       slug: form.slug.trim() || undefined,
       // The field is hidden for external agents, which never auto-recover; don't send a stale value.
       auto_recover: selectedRuntimeType === "external" ? 0 : form.auto_recover,
+      // A deleted connector has no checkbox to clear; drop it rather than have the save refused.
+      action_connector_ids: connectors.data
+        ? form.action_connector_ids.filter((x) =>
+            byKind("action").some((c) => c.id === x),
+          )
+        : form.action_connector_ids,
     };
     try {
       if (id) {
