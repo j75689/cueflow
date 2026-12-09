@@ -201,6 +201,8 @@ export interface DeliverableKind {
   name: string;
   description: string;
   schema?: Record<string, unknown>;
+  /** The kind acts by itself on approval (e.g. a post publishes), so no action connector is used. */
+  built_in?: boolean;
 }
 
 export interface Deliverable {
