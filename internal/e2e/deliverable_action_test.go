@@ -45,6 +45,10 @@ func TestAgentChoosesDeliverableAction(t *testing.T) {
 		!strings.Contains(apiErr.Error.Message, "distinct names") {
 		t.Fatalf("same-named actions accepted: %d %+v", code, apiErr)
 	}
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String(), wikiA.ID.String()}}, &apiErr); code != 400 ||
+		!strings.Contains(apiErr.Error.Message, "listed twice") {
+		t.Fatalf("repeated action accepted: %d %+v", code, apiErr)
+	}
 
 	// run has the chief call create_deliverable once per args and returns the tool it was offered,
 	// the tool results and the task's deliverables.

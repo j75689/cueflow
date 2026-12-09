@@ -318,8 +318,12 @@ func (s *Server) checkToolServers(ctx context.Context, ids []uuid.UUID) error {
 // checkActions refuses ids that are not action connectors, and two with the same name: the agent
 // picks one by name.
 func (s *Server) checkActions(ctx context.Context, ids []uuid.UUID) error {
-	names := map[string]bool{}
+	names, seen := map[string]bool{}, map[uuid.UUID]bool{}
 	for _, id := range ids {
+		if seen[id] {
+			return &store.ValidationError{Msg: fmt.Sprintf("connector %s is listed twice", id)}
+		}
+		seen[id] = true
 		c, err := s.Store.GetConnector(ctx, id)
 		if err != nil || c.Kind != connector.KindAction {
 			return &store.ValidationError{Msg: fmt.Sprintf("connector %s is not an action connector", id)}
