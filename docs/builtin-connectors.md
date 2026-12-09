@@ -77,8 +77,8 @@ Give each action connector a distinct name (two linked to the same agent must di
 **Description** so the model can tell them apart; `kinds` only refuses items, it does not route them.
 
 **Upgrading.** Migration `0029_agent_action_connectors.sql` (PostgreSQL and SQLite) adds `action_connector_ids` to
-agents. Existing agents get an empty list and behave as before: unpicked approvals still go to the first active action
-connector. Saving an agent returns `400` for an id that is not an action connector, a repeated id, or two linked
+agents. Existing agents get an empty list and behave as before: unpicked approvals still go to the oldest active (first created)
+action connector. Saving an agent returns `400` for an id that is not an action connector, a repeated id, or two linked
 connectors with the same name; an update that does not send `action_connector_ids` does not re-check them.
 
 ## Web search
