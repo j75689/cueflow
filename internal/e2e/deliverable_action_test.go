@@ -113,6 +113,11 @@ func TestAgentChoosesDeliverableAction(t *testing.T) {
 		t.Fatalf("one action: %q %+v %+v", offered.Description, results, ds)
 	}
 	presetA := ds[0]
+	// It is preset, not published: nothing acts on it before a human approves.
+	e.deliverer.Tick(ctx)
+	if d, _ := e.ds.Get(ctx, presetA.ID); d.Status != deliverable.StatusPendingReview || len(fakeA.calls()) != 0 {
+		t.Fatalf("preset before approval: %s, %d calls", d.Status, len(fakeA.calls()))
+	}
 
 	// (b) Two actions: the agent picks B, or leaves it to the reviewer.
 	var got store.Agent
