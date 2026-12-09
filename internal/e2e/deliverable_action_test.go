@@ -158,6 +158,63 @@ func TestAgentChoosesDeliverableAction(t *testing.T) {
 	}
 }
 
+// A built-in kind (post) is published by its own step, so an agent's post takes no action: not
+// its only action by default, and an action it names is ignored with a note, not refused.
+func TestBuiltInKindIgnoresAction(t *testing.T) {
+	e, team := crewSetup(t)
+	ctx := context.Background()
+	chief := team["chief"]
+	fake := &actionServer{}
+	ts := fake.start(t)
+	var wikiA store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki A", "type": "mcp_action", "config": map[string]any{"endpoint_url": ts.URL}}, &wikiA)
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String()}}, nil); code != 200 {
+		t.Fatalf("set one action: %d", code)
+	}
+
+	var offered llm.Tool
+	var results []llm.Message
+	setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+		for _, tl := range req.Tools {
+			if tl.Name == "create_deliverable" {
+				offered = tl
+			}
+		}
+		if results = toolResults(req); len(results) == 0 {
+			post := func(title string) map[string]any {
+				return map[string]any{"kind": "post", "title": title, "payload": map[string]any{"content": "hi", "platforms": []string{"threads"}}}
+			}
+			named := post("Named")
+			named["action"] = "Wiki A"
+			return calls("create_deliverable", post("Omitted"), "create_deliverable", named)
+		}
+		return calls("complete_task", map[string]any{"summary": "done"})
+	})
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Announce the release", "assignee_agent_id": chief.ID}, &task)
+	e.crew.RunPending(ctx, 2)
+	refs, err := e.ds.ForTask(ctx, task.ID)
+	if err != nil || len(refs) != 2 || len(results) != 2 {
+		t.Fatalf("posts: %+v %v, results %+v", refs, err, results)
+	}
+	for _, r := range refs {
+		if d, _ := e.ds.Get(ctx, r.ID); d.ActionConnectorID != nil {
+			t.Errorf("post %q preset to action %s", d.Title, d.ActionConnectorID)
+		}
+	}
+	const own = "Once approved, kind post is published by its own step, not through an action."
+	if !strings.Contains(results[0].Content, own) || strings.Contains(results[0].Content, "Wiki A") {
+		t.Errorf("omitted action: %q", results[0].Content)
+	}
+	if strings.HasPrefix(results[1].Content, "error:") || !strings.Contains(results[1].Content, own) ||
+		!strings.Contains(results[1].Content, `Ignored action "Wiki A".`) {
+		t.Errorf("named action: %q", results[1].Content)
+	}
+	if !strings.Contains(string(mustJSON(t, offered.Schema)), "Default: Wiki A. Ignored for kinds that publish by their own step: post.") {
+		t.Errorf("action help: %s", mustJSON(t, offered.Schema))
+	}
+}
+
 // A linked action connector renamed to a clash or deleted does not block agent updates that leave
 // the action connectors alone, such as the pause toggle.
 func TestAgentUpdateKeepsStaleActions(t *testing.T) {

@@ -119,7 +119,11 @@ before approving." This does not let an agent act on its own: the item still wai
 only chooses where an approved item goes.
 
 Kinds that act by themselves, such as `post`, do not use an action connector: the page hides the picker and the
-kind's own publishing step runs. An `action` stored on such an item is not used.
+kind's own publishing step runs. For these kinds `create_deliverable` ignores `action`, whatever the agent's action
+connectors: the deliverable is created with no `action_connector_id`, and the name is not checked (an unknown one is not
+refused). The reply says so: `Once approved, kind post is published by its own step, not through an action.`, followed
+by `Ignored action "X".` when the agent gave one. The tool's `action` description ends with "Ignored for kinds that
+publish by their own step: post." The table above is for the other kinds.
 
 **Tool permissions have three layers of defense:**
 
