@@ -386,6 +386,8 @@ export interface Agent {
   source_connector_ids: string[];
   /** MCP tool servers this agent may use (per-tool permissions live on the connector). */
   tool_connector_ids: string[];
+  /** Action connectors this agent's deliverables may go to once approved; create_deliverable offers them by name. */
+  action_connector_ids: string[];
   language: string;
   platforms: string[];
   max_turns: number;

@@ -57,6 +57,7 @@ type agentBody struct {
 	RuntimeConnectorID NullableID   `json:"runtime_connector_id"`
 	SourceConnectorIDs *[]uuid.UUID `json:"source_connector_ids"`
 	ToolConnectorIDs   *[]uuid.UUID `json:"tool_connector_ids"`
+	ActionConnectorIDs *[]uuid.UUID `json:"action_connector_ids"`
 	Language           *string      `json:"language"`
 	Platforms          *[]string    `json:"platforms"`
 	MaxTurns           *int         `json:"max_turns"`
@@ -83,6 +84,9 @@ func (b *agentBody) apply(a *store.Agent) {
 	}
 	if b.ToolConnectorIDs != nil {
 		a.ToolConnectorIDs = *b.ToolConnectorIDs
+	}
+	if b.ActionConnectorIDs != nil {
+		a.ActionConnectorIDs = *b.ActionConnectorIDs
 	}
 	if b.Platforms != nil {
 		a.Platforms = *b.Platforms
@@ -124,6 +128,10 @@ func (s *Server) createAgent(w http.ResponseWriter, r *http.Request) {
 	a := &store.Agent{OrgID: org.ID, IsActive: true, Language: "en", MaxTurns: 12}
 	body.apply(a)
 	if err := s.checkToolServers(r.Context(), a.ToolConnectorIDs); err != nil {
+		s.Fail(w, err)
+		return
+	}
+	if err := s.checkActions(r.Context(), a.ActionConnectorIDs); err != nil {
 		s.Fail(w, err)
 		return
 	}
@@ -198,6 +206,10 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	body.apply(a)
 	if err := s.checkToolServers(r.Context(), a.ToolConnectorIDs); err != nil {
+		s.Fail(w, err)
+		return
+	}
+	if err := s.checkActions(r.Context(), a.ActionConnectorIDs); err != nil {
 		s.Fail(w, err)
 		return
 	}
@@ -295,6 +307,24 @@ func (s *Server) checkToolServers(ctx context.Context, ids []uuid.UUID) error {
 		if err != nil || c.Kind != connector.KindTools {
 			return &store.ValidationError{Msg: fmt.Sprintf("connector %s is not an MCP tool server", id)}
 		}
+	}
+	return nil
+}
+
+// checkActions refuses ids that are not action connectors, and two with the same name: the agent
+// picks one by name.
+func (s *Server) checkActions(ctx context.Context, ids []uuid.UUID) error {
+	names := map[string]bool{}
+	for _, id := range ids {
+		c, err := s.Store.GetConnector(ctx, id)
+		if err != nil || c.Kind != connector.KindAction {
+			return &store.ValidationError{Msg: fmt.Sprintf("connector %s is not an action connector", id)}
+		}
+		name := strings.ToLower(strings.TrimSpace(c.Name))
+		if names[name] {
+			return &store.ValidationError{Msg: "action connectors must have distinct names"}
+		}
+		names[name] = true
 	}
 	return nil
 }

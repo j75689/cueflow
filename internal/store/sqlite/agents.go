@@ -13,7 +13,7 @@ import (
 
 const agentColumns = `a.id, a.name, a.slug, a.avatar, a.role, a.description, a.instructions, a.capabilities,
 	a.llm_connector_id, a.search_connector_id, a.source_connector_ids, a.language, a.platforms, a.max_turns,
-	a.is_active, a.created_at, a.updated_at, a.runtime_connector_id, a.tool_connector_ids, a.org_id,
+	a.is_active, a.created_at, a.updated_at, a.runtime_connector_id, a.tool_connector_ids, a.action_connector_ids, a.org_id,
 	(SELECT count(*) FROM tasks t WHERE t.assignee_agent_id=a.id AND t.status NOT IN ('DONE','CANCELED')),
 	(SELECT count(*) FROM tasks t WHERE t.assignee_agent_id=a.id AND t.status='IN_PROGRESS'), a.auto_handoff, a.auto_recover`
 
@@ -21,7 +21,7 @@ func scanAgent(row Row) (*store.Agent, error) {
 	var a store.Agent
 	if err := row.Scan(&a.ID, &a.Name, &a.Slug, &a.Avatar, &a.Role, &a.Description, &a.Instructions, &a.Capabilities,
 		&a.LLMConnectorID, &a.SearchConnectorID, &a.SourceConnectorIDs, &a.Language, &a.Platforms, &a.MaxTurns,
-		&a.IsActive, &a.CreatedAt, &a.UpdatedAt, &a.RuntimeConnectorID, &a.ToolConnectorIDs, &a.OrgID, &a.Stats.OpenTasks, &a.Stats.Running, &a.AutoHandOff, &a.AutoRecover); err != nil {
+		&a.IsActive, &a.CreatedAt, &a.UpdatedAt, &a.RuntimeConnectorID, &a.ToolConnectorIDs, &a.ActionConnectorIDs, &a.OrgID, &a.Stats.OpenTasks, &a.Stats.Running, &a.AutoHandOff, &a.AutoRecover); err != nil {
 		return nil, err
 	}
 	if a.Capabilities == nil {
@@ -32,6 +32,9 @@ func scanAgent(row Row) (*store.Agent, error) {
 	}
 	if a.ToolConnectorIDs == nil {
 		a.ToolConnectorIDs = []uuid.UUID{}
+	}
+	if a.ActionConnectorIDs == nil {
+		a.ActionConnectorIDs = []uuid.UUID{}
 	}
 	if a.Platforms == nil {
 		a.Platforms = []string{}
@@ -112,11 +115,11 @@ func (s *Store) CreateAgent(ctx context.Context, a *store.Agent) (*store.Agent, 
 	var id uuid.UUID
 	err := s.w.QueryRow(ctx, `INSERT INTO agents (name, slug, avatar, role, description, instructions, capabilities,
 		llm_connector_id, search_connector_id, source_connector_ids, language, platforms, max_turns, is_active,
-		runtime_connector_id, tool_connector_ids, org_id, auto_handoff, auto_recover, id, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$now,$now) RETURNING id`,
+		runtime_connector_id, tool_connector_ids, action_connector_ids, org_id, auto_handoff, auto_recover, id, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$now,$now) RETURNING id`,
 		truncate(a.Name, 64), a.Slug, truncate(a.Avatar, 16), a.Role, a.Description, a.Instructions, a.Capabilities,
 		a.LLMConnectorID, a.SearchConnectorID, a.SourceConnectorIDs, a.Language, a.Platforms, a.MaxTurns, a.IsActive,
-		a.RuntimeConnectorID, nonNilIDs(a.ToolConnectorIDs), a.OrgID, a.AutoHandOff, a.AutoRecover, uuid.New()).Scan(&id)
+		a.RuntimeConnectorID, nonNilIDs(a.ToolConnectorIDs), nonNilIDs(a.ActionConnectorIDs), a.OrgID, a.AutoHandOff, a.AutoRecover, uuid.New()).Scan(&id)
 	if err != nil {
 		return nil, dupSlug(err)
 	}
@@ -133,10 +136,10 @@ func (s *Store) UpdateAgent(ctx context.Context, a *store.Agent) (*store.Agent, 
 	tag, err := s.w.Exec(ctx, `UPDATE agents SET name=$2, slug=$3, avatar=$4, role=$5, description=$6, instructions=$7,
 		capabilities=$8, llm_connector_id=$9, search_connector_id=$10, source_connector_ids=$11, language=$12,
 		platforms=$13, max_turns=$14, is_active=$15, runtime_connector_id=$16, tool_connector_ids=$17, auto_handoff=$18,
-		auto_recover=$19, updated_at=$now WHERE id=$1`,
+		auto_recover=$19, action_connector_ids=$20, updated_at=$now WHERE id=$1`,
 		a.ID, truncate(a.Name, 64), a.Slug, truncate(a.Avatar, 16), a.Role, a.Description, a.Instructions, a.Capabilities,
 		a.LLMConnectorID, a.SearchConnectorID, a.SourceConnectorIDs, a.Language, a.Platforms, a.MaxTurns, a.IsActive,
-		a.RuntimeConnectorID, nonNilIDs(a.ToolConnectorIDs), a.AutoHandOff, a.AutoRecover)
+		a.RuntimeConnectorID, nonNilIDs(a.ToolConnectorIDs), a.AutoHandOff, a.AutoRecover, nonNilIDs(a.ActionConnectorIDs))
 	if err != nil {
 		return nil, dupSlug(err)
 	}

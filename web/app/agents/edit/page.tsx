@@ -65,6 +65,7 @@ const blank = (): AgentInput => ({
   search_connector_id: null,
   source_connector_ids: [],
   tool_connector_ids: [],
+  action_connector_ids: [],
   language: "en",
   platforms: ["threads"],
   max_turns: 12,
@@ -117,6 +118,7 @@ function AgentEditor() {
       search_connector_id: a.search_connector_id,
       source_connector_ids: a.source_connector_ids ?? [],
       tool_connector_ids: a.tool_connector_ids ?? [],
+      action_connector_ids: a.action_connector_ids ?? [],
       language: a.language,
       platforms: a.platforms ?? [],
       max_turns: a.max_turns,
@@ -514,6 +516,31 @@ function AgentEditor() {
                         set(
                           "tool_connector_ids",
                           toggleIn(form.tool_connector_ids, c.id, v),
+                        )
+                      }
+                      label={`${c.name}${!c.is_active ? " (inactive)" : ""}`}
+                    />
+                  ))}
+                </div>
+              </Field>
+              <Field
+                label="Action connectors"
+                help="Where this agent's deliverables may go once approved. With one, it is preset; with several, the agent picks or the reviewer does."
+              >
+                <div className="flex flex-col items-start gap-1.5">
+                  {byKind("action").length === 0 && (
+                    <p className="text-xs text-fg-3">
+                      No action connectors yet. Add one under Connectors.
+                    </p>
+                  )}
+                  {byKind("action").map((c) => (
+                    <Checkbox
+                      key={c.id}
+                      checked={form.action_connector_ids.includes(c.id)}
+                      onChange={(v) =>
+                        set(
+                          "action_connector_ids",
+                          toggleIn(form.action_connector_ids, c.id, v),
                         )
                       }
                       label={`${c.name}${!c.is_active ? " (inactive)" : ""}`}

@@ -184,6 +184,7 @@ An agent is a configured role (persona + capabilities + connectors) that works t
   "runtime_connector_id":"uuid|null",      // external ACP agent runtime; null = built-in LLM loop
   "source_connector_ids":["uuid"],         // sources this agent may read/fetch
   "tool_connector_ids":["uuid"],           // MCP tool servers this agent may use (kind "tools")
+  "action_connector_ids":["uuid"],         // action connectors (kind "action", distinct names) its deliverables may go to; create_deliverable offers them as "action"
   "language":"en","platforms":["threads","instagram"],
   "max_turns":12,"is_active":true,
   "auto_handoff":false,                    // continue a hand-off (with a note) without waiting, up to 3 in a row; always false with a runtime connector

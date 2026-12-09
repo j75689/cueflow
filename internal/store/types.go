@@ -54,9 +54,12 @@ type Agent struct {
 	SourceConnectorIDs []uuid.UUID `json:"source_connector_ids"`
 	// ToolConnectorIDs are the external tool servers (MCP) this agent may use.
 	ToolConnectorIDs []uuid.UUID `json:"tool_connector_ids"`
-	Language         string      `json:"language"`
-	Platforms        []string    `json:"platforms"`
-	MaxTurns         int         `json:"max_turns"`
+	// ActionConnectorIDs are the action connectors this agent's deliverables may be handed to once a
+	// human approves them; create_deliverable offers them by name.
+	ActionConnectorIDs []uuid.UUID `json:"action_connector_ids"`
+	Language           string      `json:"language"`
+	Platforms          []string    `json:"platforms"`
+	MaxTurns           int         `json:"max_turns"`
 	// AutoHandOff continues a run that handed off (with a note) in a fresh run without waiting for a
 	// human, a few times in a row at most (built-in runtime only).
 	AutoHandOff bool `json:"auto_handoff"`
