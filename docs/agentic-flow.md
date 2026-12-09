@@ -32,7 +32,7 @@ flowchart LR
 
 | Concept | Description |
 |---|---|
-| **Agent (role)** | Name, slug (for `@mentions` and delegation), avatar, role type, description (its introduction to teammates), instructions (persona and standing orders), capabilities, LLM / search / source connectors, language, platforms, turn limit |
+| **Agent (role)** | Name, slug (for `@mentions` and delegation), avatar, role type, description (its introduction to teammates), instructions (persona and standing orders), capabilities, LLM / search / source / action connectors, language, platforms, turn limit |
 | **Capability** | A permission group of tools. An agent only sees the tools within its capabilities |
 | **Task** | A card on the board: title, description, status, priority, labels, assignee, parent task, result |
 | **Thread** | The message stream under a task: human and agent messages, tool calls and results, system status, questions, the final result |
@@ -71,7 +71,7 @@ The default names and instructions are in English; the language agents write in 
 | | `list_posts` | List post deliverables and their review status |
 | | `revise_draft` | Revise a draft still in `DRAFT` / `PENDING_REVIEW` (audited as the agent) |
 | imaging | `generate_image` | Generate an image with the first active image connector and attach it to an editable draft (default prompt: the draft's `image_prompt`). At most 2 per run, since each image costs money |
-| deliverables | `create_deliverable` | File a deliverable of any registered kind (`document` by default) for human review; it goes straight to `PENDING_REVIEW` |
+| deliverables | `create_deliverable` | File a deliverable of any registered kind (`document` by default) for human review; it goes straight to `PENDING_REVIEW`. With action connectors in the agent's settings it also takes an optional `action` ([below](#choosing-where-a-deliverable-goes)) |
 | | `list_deliverables` | List the org's deliverables and their status |
 | | `get_deliverable` | Read one in full: title, status, review note and content, in pages of up to 30,000 characters by `offset` |
 | | `revise_deliverable` | Revise one still in `DRAFT` / `PENDING_REVIEW` (audited as the agent) |
@@ -82,6 +82,44 @@ The default names and instructions are in English; the language agents write in 
 | | `create_task` | Create a standalone task (not a subtask) |
 | | `schedule_task` / `list_schedules` / `pause_schedule` | Manage recurring tasks |
 | memory | `remember` / `search_memory` | Save / search long-term memory |
+
+### Choosing where a deliverable goes
+
+When a human approves a deliverable, the worker hands it to an action connector (`mcp_action`). With more than one
+action connector, an agent can say which one. Under **Agents**, the agent editor has an **Action connectors**
+multi-select after **MCP tool servers**: the action connectors this agent's deliverables may be handed to. Over the API
+it is `action_connector_ids` on the agent, always a list (`[]` when empty).
+
+`create_deliverable` then takes an optional `action`, the name of one of the agent's usable connectors (linked, active,
+kind `action`). Each choice is listed in the tool's description with the connector's **Description** (the `description`
+setting of an `mcp_action` connector; without one, its `kinds` filter, or "any kind"):
+
+```json
+{"title": "Q4 release notes", "payload": {"content": "# Q4\n..."}, "action": "Release notes"}
+```
+
+| Agent's usable action connectors | `action` omitted | `action` given |
+|---|---|---|
+| None | No `action` parameter is offered | Refused: `unknown action "X": this agent has no action connectors` |
+| One | That connector is preset (it is also the default of `action`) | Must name it |
+| Several | Nothing is preset; the reviewer picks at approval | Preset to the named one; an unknown name is refused with `unknown action "X"; choose one of: A, B` |
+
+A refused call creates no deliverable; the agent reads the error and can try again. Names are matched without regard
+to case. The choice is stored in the deliverable's `action_connector_id`, the field the worker already reads, so the
+worker is unchanged. Self-driven agents get the same `action` on `create_deliverable` over the `/mcp` tool server.
+
+At approval, the action is the first of these that exists:
+
+1. The reviewer's pick under **Action after approval** on the deliverable's page.
+2. The agent's choice (or its only connector).
+3. The first active action connector, as before.
+
+The reviewer can always change it. While the agent's preset is untouched, the page says "Preset by the agent; change it
+before approving." This does not let an agent act on its own: the item still waits in `PENDING_REVIEW`, and the agent
+only chooses where an approved item goes.
+
+Kinds that act by themselves, such as `post`, do not use an action connector: the page hides the picker and the
+kind's own publishing step runs. An `action` stored on such an item is not used.
 
 **Tool permissions have three layers of defense:**
 
