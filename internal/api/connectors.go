@@ -2,13 +2,24 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/j75689/cueflow/internal/connector"
+	"github.com/j75689/cueflow/internal/domain"
 	"github.com/j75689/cueflow/internal/hub"
 	"github.com/j75689/cueflow/internal/store"
 )
+
+// listedConnector is a connector in GET /connectors. IsDefault marks the one used when nothing names
+// a connector of its kind: the row FirstActiveConnector returns.
+type listedConnector struct {
+	*store.Connector
+	IsDefault bool `json:"is_default"`
+}
 
 func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {
 	cs, err := s.Store.ListConnectors(r.Context(), r.URL.Query().Get("kind"))
@@ -16,7 +27,24 @@ func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {
 		s.Fail(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, cs)
+	defaults := map[connector.Kind]uuid.UUID{}
+	out := make([]listedConnector, len(cs))
+	for i, c := range cs {
+		def, ok := defaults[c.Kind]
+		if !ok {
+			first, err := s.Store.FirstActiveConnector(r.Context(), c.Kind)
+			if err != nil && !errors.Is(err, domain.ErrNotFound) {
+				s.Fail(w, err)
+				return
+			}
+			if err == nil {
+				def = first.ID
+			}
+			defaults[c.Kind] = def
+		}
+		out[i] = listedConnector{Connector: c, IsDefault: c.ID == def}
+	}
+	WriteJSON(w, http.StatusOK, out)
 }
 
 func (s *Server) getConnector(w http.ResponseWriter, r *http.Request) {
