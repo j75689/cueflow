@@ -367,6 +367,7 @@ function DeliverableView() {
       if (draft.action_connector_id !== base.action_connector_id) body.action_connector_id = draft.action_connector_id;
       const updated = await api.updateDeliverable(id, body);
       item.setData(updated);
+      void audit.reload();
       toast.success("Saved");
       return updated;
     } catch (e) {
@@ -394,6 +395,16 @@ function DeliverableView() {
       setBusy(null);
     }
   };
+
+  // The agent's pick stays a preset until someone changes the action (an audit entry with an
+  // action_connector_id diff) or the item leaves review.
+  const agentPreset =
+    editable &&
+    d.created_by === "system_agent" &&
+    !!audit.data &&
+    !audit.data.some((l) => l.payload_diff?.action_connector_id)
+      ? d.action_connector_id
+      : null;
 
   const external = Object.entries(d.external_ids ?? {});
   const resultEntries = Object.entries(d.result ?? {});
@@ -600,7 +611,7 @@ function DeliverableView() {
                 onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
                 actions={actions.data ?? []}
                 readOnly={!editable}
-                preset={d.created_by === "system_agent" ? d.action_connector_id : null}
+                preset={agentPreset}
               />
               {resultEntries.length > 0 && (
                 <div className="mt-3">
