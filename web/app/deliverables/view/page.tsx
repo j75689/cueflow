@@ -184,6 +184,10 @@ function ActionPicker({
   );
 }
 
+// The loaded publishers don't include the post's publisher: it was deleted, or it isn't a publisher
+// (the page only lists publishers, so it can't tell which). Approval can't publish then.
+const UNKNOWN_PUBLISHER = "Not a publisher connector, or it no longer exists";
+
 // PublishTarget shows where approving a post sends it: the post's publisher, else the first active one
 // (as the server resolves it), and the accounts picked for it. `publishers` is undefined until the list
 // loads, so nothing is claimed about the publisher before then.
@@ -236,7 +240,7 @@ function PublishTarget({
             {!draft.publisher_connector_id && <span className="text-xs text-fg-3"> (first active publisher)</span>}
           </>
         ) : draft.publisher_connector_id ? (
-          <span className="text-red-600 dark:text-red-400">A connector that no longer exists</span>
+          <span className="text-red-600 dark:text-red-400">{UNKNOWN_PUBLISHER}</span>
         ) : (
           <span className="text-fg-3">None</span>
         )}
@@ -468,6 +472,10 @@ function DeliverableView() {
 
   const external = Object.entries(d.external_ids ?? {});
   const resultEntries = Object.entries(d.result ?? {});
+  // Only once the publishers have loaded: while loading or after a failed load the server decides.
+  const postDraft = d.kind === "post" ? postDraftOf(draft.title, draft.payload) : null;
+  const unknownPublisher =
+    !!postDraft?.publisher_connector_id && !!publishers.data && !effectivePublisher(postDraft, publishers.data);
 
   return (
     <div>
@@ -528,6 +536,8 @@ function DeliverableView() {
               <Button
                 variant="success"
                 loading={busy === "approve"}
+                disabled={unknownPublisher}
+                title={unknownPublisher ? `${UNKNOWN_PUBLISHER}: choose another publisher before approving.` : undefined}
                 onClick={async () => {
                   if (d.kind === "post") {
                     const pd = postDraftOf(draft.title, draft.payload);
