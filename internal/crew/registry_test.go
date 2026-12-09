@@ -71,3 +71,34 @@ func TestRegistryExposesModuleCapabilities(t *testing.T) {
 		}
 	}
 }
+
+// A tool's ForAgent gives one agent its own description and schema; a nil schema keeps the shared ones.
+func TestToolForAgent(t *testing.T) {
+	RegisterCapability(Capability{ID: "foragent", Name: "For agent"})
+	RegisterTool(ToolSpec{Name: "pick_one", Capability: "foragent", Description: "base", Schema: Obj(nil),
+		ForAgent: func(_ context.Context, _ Deps, a *store.Agent) (string, map[string]any) {
+			if a.Name != "chooser" {
+				return "", nil
+			}
+			return "for " + a.Name, Obj(map[string]any{"choice": Str("one of yours")})
+		},
+		Run: func(context.Context, *Run, json.RawMessage) (string, error) { return "ok", nil }})
+
+	find := func(a *store.Agent) tool {
+		for _, tl := range (&Crew{}).agentTools(context.Background(), a) {
+			if tl.name == "pick_one" {
+				return tl
+			}
+		}
+		t.Fatalf("pick_one not offered to %s", a.Name)
+		return tool{}
+	}
+	got := find(&store.Agent{Name: "chooser", Capabilities: []string{"foragent"}})
+	if got.description != "for chooser" || got.schema["properties"].(map[string]any)["choice"] == nil {
+		t.Fatalf("ForAgent not applied: %q %v", got.description, got.schema)
+	}
+	got = find(&store.Agent{Name: "other", Capabilities: []string{"foragent"}})
+	if got.description != "base" || len(got.schema["properties"].(map[string]any)) != 0 {
+		t.Fatalf("nil schema should keep the base tool: %q %v", got.description, got.schema)
+	}
+}

@@ -151,26 +151,33 @@ function ActionPicker({
   onChange,
   actions,
   readOnly,
+  preset = null,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   actions: Connector[];
   readOnly: boolean;
+  /** The action the agent chose when it created the item, if any. */
+  preset?: string | null;
 }) {
   const active = actions.filter((c) => c.is_active);
+  // A preset the agent chose stays listed even if its connector was deactivated since.
+  const chosen = actions.find((c) => c.id === value && !c.is_active);
   return (
     <Field
       label="Action after approval"
       help={
-        active.length === 0
+        active.length === 0 && !chosen
           ? "No action connector is configured: approving marks the item done with nothing run."
-          : "Which action connector runs once this is approved (default: the first active one)."
+          : preset && value === preset
+            ? "Preset by the agent; change it before approving."
+            : "Which action connector runs once this is approved (default: the first active one)."
       }
     >
       <Select
         aria-label="Action connector"
         value={value ?? ""}
-        disabled={readOnly || active.length === 0}
+        disabled={readOnly || (active.length === 0 && !chosen)}
         onChange={(e) => onChange(e.target.value || null)}
       >
         <option value="">{active.length ? `Default (${active[0].name})` : "None"}</option>
@@ -179,6 +186,7 @@ function ActionPicker({
             {c.name}
           </option>
         ))}
+        {chosen && <option value={chosen.id}>{chosen.name} (inactive)</option>}
       </Select>
     </Field>
   );
@@ -391,6 +399,9 @@ function DeliverableView() {
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
+  // The id of the item whose action was changed by a save on this page, so the hint doesn't come
+  // back while the audit reloads or when it fails to load.
+  const [actionChangedFor, setActionChangedFor] = useState<string | null>(null);
 
   const base = useMemo(() => (item.data ? toDraft(item.data) : null), [item.data]);
   useEffect(() => {
@@ -441,7 +452,9 @@ function DeliverableView() {
       if (!same(draft.payload, base.payload)) body.payload = draft.payload;
       if (draft.action_connector_id !== base.action_connector_id) body.action_connector_id = draft.action_connector_id;
       const updated = await api.updateDeliverable(id, body);
+      if ("action_connector_id" in body) setActionChangedFor(id);
       item.setData(updated);
+      void audit.reload();
       toast.success("Saved");
       return updated;
     } catch (e) {
@@ -469,6 +482,18 @@ function DeliverableView() {
       setBusy(null);
     }
   };
+
+  // The agent's pick stays a preset until someone changes the action (a save here, or an audit entry
+  // with an action_connector_id diff) or the item leaves review. Unknown while the audit failed to load.
+  const agentPreset =
+    editable &&
+    d.created_by === "system_agent" &&
+    actionChangedFor !== id &&
+    !!audit.data &&
+    !audit.error &&
+    !audit.data.some((l) => l.payload_diff?.action_connector_id)
+      ? d.action_connector_id
+      : null;
 
   const external = Object.entries(d.external_ids ?? {});
   const resultEntries = Object.entries(d.result ?? {});
@@ -682,6 +707,7 @@ function DeliverableView() {
                   onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
                   actions={actions.data ?? []}
                   readOnly={!editable}
+                  preset={agentPreset}
                 />
               ) : d.kind === "post" ? (
                 <PublishTarget

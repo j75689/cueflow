@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/j75689/cueflow/internal/connector"
 	"github.com/j75689/cueflow/internal/crew"
 	"github.com/j75689/cueflow/internal/domain"
 	"github.com/j75689/cueflow/internal/store"
@@ -23,10 +24,15 @@ const maxPerRun = 10
 func registerTools() {
 	crew.RegisterCapability(crew.Capability{ID: "deliverables", Name: "Deliverables", Default: true,
 		Description: "Produce documents and other deliverables for human review, and revise them while they are pending.",
-		Prompt: func(*store.Agent) string {
-			return `
+		Prompt: func(a *store.Agent) string {
+			p := `
 - Deliverables you create (documents and the like) go to a human review queue; nothing is filed or sent until a human approves. Say so honestly.
 - Name the deliverable ids you created in your complete_task summary.`
+			if len(a.ActionConnectorIDs) > 0 {
+				p += `
+- If create_deliverable offers an action, pick where the item goes; a human still approves it.`
+			}
+			return p
 		}})
 	for _, t := range tools {
 		crew.RegisterTool(t)
@@ -34,15 +40,22 @@ func registerTools() {
 	crew.RegisterBrief(brief)
 }
 
+const createDescription = "Create a deliverable (default kind: document, a Markdown text) and send it to the human review queue. It is NOT acted on until a human approves."
+
+// createProps are create_deliverable's arguments; createForAgent adds "action" for an agent with
+// action connectors.
+func createProps() map[string]any {
+	return map[string]any{
+		"kind":    crew.Str("Deliverable kind (default document)"),
+		"title":   crew.Str("Short title for the reviewer"),
+		"payload": map[string]any{"type": "object", "description": "The deliverable's content as the kind expects it; for a document: {\"content\": \"...markdown...\", \"summary\": \"optional\"}"},
+		"draft":   map[string]any{"type": "boolean", "description": "Keep it as a draft instead of submitting it for review (default false)"},
+	}
+}
+
 var tools = []crew.ToolSpec{
-	{Name: "create_deliverable", Capability: "deliverables",
-		Description: "Create a deliverable (default kind: document, a Markdown text) and send it to the human review queue. It is NOT acted on until a human approves.",
-		Schema: crew.Obj(map[string]any{
-			"kind":    crew.Str("Deliverable kind (default document)"),
-			"title":   crew.Str("Short title for the reviewer"),
-			"payload": map[string]any{"type": "object", "description": "The deliverable's content as the kind expects it; for a document: {\"content\": \"...markdown...\", \"summary\": \"optional\"}"},
-			"draft":   map[string]any{"type": "boolean", "description": "Keep it as a draft instead of submitting it for review (default false)"},
-		}, "title", "payload"), Run: toolCreate},
+	{Name: "create_deliverable", Capability: "deliverables", Description: createDescription,
+		Schema: crew.Obj(createProps(), "title", "payload"), ForAgent: createForAgent, Run: toolCreate},
 	{Name: "list_deliverables", Capability: "deliverables",
 		Description: "List recent deliverables with their review status and the start of each (get_deliverable reads one in full).",
 		Schema: crew.Obj(map[string]any{"status": crew.Str("Optional status filter, e.g. PENDING_REVIEW"), "kind": crew.Str("Optional kind filter"),
@@ -63,12 +76,96 @@ var tools = []crew.ToolSpec{
 		}, "deliverable_id"), Run: toolRevise},
 }
 
+// agentActions are the action connectors the agent's deliverables may go to: those of its list that
+// still exist, are active and are actions, in its order.
+func agentActions(ctx context.Context, st store.Backend, a *store.Agent) []*store.Connector {
+	var out []*store.Connector
+	for _, id := range a.ActionConnectorIDs {
+		c, err := st.GetConnector(ctx, id)
+		if err != nil || !c.IsActive || c.Kind != connector.KindAction {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// actionNames are the distinct names of actions, in order.
+func actionNames(actions []*store.Connector) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, c := range actions {
+		if k := strings.ToLower(strings.TrimSpace(c.Name)); !seen[k] {
+			seen[k] = true
+			out = append(out, c.Name)
+		}
+	}
+	return out
+}
+
+// createForAgent offers the agent's action connectors by name as create_deliverable's "action",
+// each with what it is for.
+func createForAgent(ctx context.Context, d crew.Deps, a *store.Agent) (string, map[string]any) {
+	actions := agentActions(ctx, d.Store, a)
+	if len(actions) == 0 {
+		return "", nil
+	}
+	var b strings.Builder
+	b.WriteString(createDescription + " Actions it can go to once approved:")
+	for _, c := range actions {
+		cfg := connector.Config(c.Config)
+		about := cfg.String("description")
+		if about == "" {
+			about = "any kind"
+			if kinds := cfg.StringList("kinds"); len(kinds) > 0 {
+				about = "kinds: " + strings.Join(kinds, ", ")
+			}
+		}
+		fmt.Fprintf(&b, "\n- %s: %s", c.Name, about)
+	}
+	help := "Optional. Where it goes once a human approves it; leave it out to let the reviewer choose."
+	if len(actions) == 1 {
+		help = fmt.Sprintf("Optional. Where the deliverable goes once a human approves it. Default: %s.", actions[0].Name)
+	}
+	props := createProps()
+	props["action"] = map[string]any{"type": "string", "enum": actionNames(actions), "description": help}
+	return b.String(), crew.Obj(props, "title", "payload")
+}
+
+// pickAction is the action connector a new deliverable is preset to: the one named, else the agent's
+// only one, else none (the reviewer chooses).
+func pickAction(actions []*store.Connector, name string) (*store.Connector, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		if len(actions) == 1 {
+			return actions[0], nil
+		}
+		return nil, nil
+	}
+	var found []*store.Connector
+	for _, c := range actions {
+		if strings.EqualFold(strings.TrimSpace(c.Name), name) {
+			found = append(found, c)
+		}
+	}
+	switch {
+	case len(found) == 1:
+		return found[0], nil
+	case len(found) > 1:
+		return nil, fmt.Errorf("action %q matches more than one connector; ask a human to rename them", name)
+	case len(actions) == 0:
+		return nil, fmt.Errorf("unknown action %q: this agent has no action connectors", name)
+	}
+	return nil, fmt.Errorf("unknown action %q; choose one of: %s", name, strings.Join(actionNames(actions), ", "))
+}
+
 func toolCreate(ctx context.Context, r *crew.Run, raw json.RawMessage) (string, error) {
 	var a struct {
 		Kind    string          `json:"kind"`
 		Title   string          `json:"title"`
 		Payload json.RawMessage `json:"payload"`
 		Draft   bool            `json:"draft"`
+		Action  string          `json:"action"`
 	}
 	if err := crew.DecodeArgs(raw, &a); err != nil {
 		return "", err
@@ -82,17 +179,31 @@ func toolCreate(ctx context.Context, r *crew.Run, raw json.RawMessage) (string, 
 	if strings.TrimSpace(a.Title) == "" {
 		return "", errors.New("title is required")
 	}
+	actions := agentActions(ctx, r.Store, r.Agent)
+	action, err := pickAction(actions, a.Action)
+	if err != nil {
+		return "", err
+	}
 	taskID := r.Task.ID
-	d, err := NewStore(r.Store).Create(ctx, New{TaskID: &taskID, Kind: a.Kind, Title: a.Title, Payload: a.Payload}, ActorAgent, !a.Draft)
+	n := New{TaskID: &taskID, Kind: a.Kind, Title: a.Title, Payload: a.Payload}
+	goes := ""
+	switch {
+	case action != nil:
+		n.ActionConnectorID = &action.ID
+		goes = fmt.Sprintf(" Once approved it goes to %s.", action.Name)
+	case len(actions) > 1:
+		goes = " The reviewer chooses where it goes."
+	}
+	d, err := NewStore(r.Store).Create(ctx, n, ActorAgent, !a.Draft)
 	if err != nil {
 		return "", err
 	}
 	r.Inc("deliverables")
 	r.Broker.Publish(d.OrgID, "deliverable.updated", map[string]any{"id": d.ID, "status": d.Status})
 	if d.Status == StatusDraft {
-		return fmt.Sprintf("Deliverable %s (%s) saved as a draft.", d.ID, d.Kind), nil
+		return fmt.Sprintf("Deliverable %s (%s) saved as a draft.%s", d.ID, d.Kind, goes), nil
 	}
-	return fmt.Sprintf("Deliverable %s (%s) created and queued for human review (not acted on).", d.ID, d.Kind), nil
+	return fmt.Sprintf("Deliverable %s (%s) created and queued for human review (not acted on).%s", d.ID, d.Kind, goes), nil
 }
 
 func inOrg(ctx context.Context, r *crew.Run, id uuid.UUID) (*Deliverable, error) {

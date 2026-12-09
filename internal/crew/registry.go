@@ -66,6 +66,9 @@ type ToolSpec struct {
 	// SaveLargeResults marks a tool that returns outside content: a long result is saved as a task
 	// file and the model gets its start. Leave it off for tools that report CueFlow's own state.
 	SaveLargeResults bool
+	// ForAgent, when set, gives the description and schema one agent sees instead of the ones above
+	// (choices that depend on the agent's settings, say). A nil schema keeps both.
+	ForAgent func(ctx context.Context, d Deps, a *store.Agent) (description string, schema map[string]any)
 }
 
 // BriefFunc adds a section to the opening message of every run of a task (what a module has
@@ -97,7 +100,7 @@ func RegisterTool(t ToolSpec) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
 	registry.tools = append(registry.tools, tool{name: t.Name, description: t.Description, schema: t.Schema,
-		capability: t.Capability, saveLarge: t.SaveLargeResults, run: func(ctx context.Context, e *runEnv, args json.RawMessage) (string, error) {
+		capability: t.Capability, saveLarge: t.SaveLargeResults, forAgent: t.ForAgent, run: func(ctx context.Context, e *runEnv, args json.RawMessage) (string, error) {
 			return t.Run(ctx, e.run(), args)
 		}})
 }

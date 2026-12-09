@@ -160,3 +160,37 @@ func TestSelfDrivenAgent(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+// A self-driven agent is offered the same per-agent create_deliverable as a built-in one: the
+// names of its action connectors to choose from.
+func TestSelfDrivenAgentChoosesAction(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	var rt, wikiA, wikiB store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Self-driven", "type": "external", "config": map[string]any{}}, &rt)
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki A", "type": "mcp_action", "config": map[string]any{"endpoint_url": "http://example.invalid/a"}}, &wikiA)
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki B", "type": "mcp_action", "config": map[string]any{"endpoint_url": "http://example.invalid/b"}}, &wikiB)
+	var agent store.Agent
+	if code := e.do("POST", "/agents", map[string]any{"name": "Outside writer", "slug": "outside", "capabilities": []string{"deliverables"},
+		"runtime_connector_id": rt.ID, "action_connector_ids": []string{wikiA.ID.String(), wikiB.ID.String()}}, &agent); code != 201 {
+		t.Fatalf("create agent: %d", code)
+	}
+	var tok struct {
+		Token string `json:"token"`
+	}
+	e.do("POST", "/agents/"+agent.ID.String()+"/tokens", map[string]any{"name": "laptop"}, &tok)
+
+	list, err := e.agentMCP(ctx, tok.Token).ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tl := range list.Tools {
+		if tl.Name == "create_deliverable" {
+			if schema := string(mustJSON(t, tl.InputSchema)); !strings.Contains(schema, `"enum":["Wiki A","Wiki B"]`) || !strings.Contains(schema, `"task"`) {
+				t.Fatalf("create_deliverable schema: %s", schema)
+			}
+			return
+		}
+	}
+	t.Fatal("create_deliverable not offered")
+}

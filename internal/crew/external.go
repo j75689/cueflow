@@ -27,10 +27,24 @@ const externalCallTimeout = 2 * time.Minute
 
 var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
 
+// builtinTools is toolsFor with each tool's ForAgent description and schema applied.
+func (c *Crew) builtinTools(ctx context.Context, a *store.Agent) []tool {
+	out := toolsFor(a)
+	for i, t := range out {
+		if t.forAgent == nil {
+			continue
+		}
+		if desc, schema := t.forAgent(ctx, Deps{Store: c.store, Hub: c.hub, Broker: c.broker, Logger: c.logger}, a); schema != nil {
+			out[i].description, out[i].schema = desc, schema
+		}
+	}
+	return out
+}
+
 // agentTools is everything an agent may call this run: built-in tools for its capabilities plus
 // the tools of its MCP servers that are not denied.
 func (c *Crew) agentTools(ctx context.Context, a *store.Agent) []tool {
-	out := toolsFor(a)
+	out := c.builtinTools(ctx, a)
 	used := map[string]bool{}
 	for _, t := range toolCatalog() {
 		used[t.name] = true

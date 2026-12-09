@@ -42,6 +42,8 @@ func init() {
 				Help: "The tool that receives approved deliverables: {id, kind, title, payload, previous}"},
 			{Key: "kinds", Label: "Deliverable kinds", Type: connector.FieldStringList,
 				Help: "Optional. Only these kinds are sent; others are refused (blank = any)"},
+			{Key: "description", Label: "Description", Type: connector.FieldText,
+				Help: "Shown to agents choosing where a deliverable goes"},
 		},
 		DefaultName: func(cfg connector.Config) string {
 			if u, err := url.Parse(cfg.String("endpoint_url")); err == nil && u.Host != "" {
