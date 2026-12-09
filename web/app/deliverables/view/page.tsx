@@ -399,6 +399,9 @@ function DeliverableView() {
   const [stale, setStale] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
+  // The id of the item whose action was changed by a save on this page, so the hint doesn't come
+  // back while the audit reloads or when it fails to load.
+  const [actionChangedFor, setActionChangedFor] = useState<string | null>(null);
 
   const base = useMemo(() => (item.data ? toDraft(item.data) : null), [item.data]);
   useEffect(() => {
@@ -449,6 +452,7 @@ function DeliverableView() {
       if (!same(draft.payload, base.payload)) body.payload = draft.payload;
       if (draft.action_connector_id !== base.action_connector_id) body.action_connector_id = draft.action_connector_id;
       const updated = await api.updateDeliverable(id, body);
+      if ("action_connector_id" in body) setActionChangedFor(id);
       item.setData(updated);
       void audit.reload();
       toast.success("Saved");
@@ -479,12 +483,14 @@ function DeliverableView() {
     }
   };
 
-  // The agent's pick stays a preset until someone changes the action (an audit entry with an
-  // action_connector_id diff) or the item leaves review.
+  // The agent's pick stays a preset until someone changes the action (a save here, or an audit entry
+  // with an action_connector_id diff) or the item leaves review. Unknown while the audit failed to load.
   const agentPreset =
     editable &&
     d.created_by === "system_agent" &&
+    actionChangedFor !== id &&
     !!audit.data &&
+    !audit.error &&
     !audit.data.some((l) => l.payload_diff?.action_connector_id)
       ? d.action_connector_id
       : null;
