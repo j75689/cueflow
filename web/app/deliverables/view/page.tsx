@@ -600,7 +600,7 @@ function DeliverableView() {
                 onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
                 actions={actions.data ?? []}
                 readOnly={!editable}
-                preset={d.created_by === "agent" ? d.action_connector_id : null}
+                preset={d.created_by === "system_agent" ? d.action_connector_id : null}
               />
               {resultEntries.length > 0 && (
                 <div className="mt-3">
