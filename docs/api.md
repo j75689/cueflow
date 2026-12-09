@@ -106,7 +106,7 @@ has a `kind` (registered by modules; `document`, a Markdown text, is built in), 
 validates, and a review state machine:
 `DRAFT → PENDING_REVIEW → APPROVED | REJECTED → QUEUED → DONE | FAILED`, `FAILED → QUEUED` on retry. After
 approval the worker hands the item, under a grant, to an **action connector** (kind `action`, e.g. `mcp_action`):
-the item's `action_connector_id`, else the first active one. With no action connector configured an approved
+the item's `action_connector_id`, else the oldest active (first created) one. With no action connector configured an approved
 item is `DONE` at once: the review itself was the point. Kinds built in: `document` (Markdown) and, from the
 content module, `post`: a social post (content, thread parts, hashtags, platforms, media, accounts, topic, link;
 validated with the platform rules) whose action is publishing through the publisher connector named in its
@@ -151,7 +151,7 @@ stores it as the item's `action_connector_id`. Nothing they can call acts on an 
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| GET | `/connectors?kind=source` | | → `[Connector]` |
+| GET | `/connectors?kind=source` | | → `[Connector]`, each with `is_default`: `true` on the oldest active (first created) connector of its kind, the one used when nothing names a connector (ties on `created_at` go to the lower `id`). Always present; the list order (`kind`, `name`) is unchanged |
 | POST | `/connectors` | `{name,type,is_active?,config:{...all fields incl. secrets}}` | server splits secret fields and encrypts them (AES-256-GCM) |
 | GET | `/connectors/{id}` | | |
 | PATCH | `/connectors/{id}` | `{name?,is_active?,config?}` | secret keys omitted or `""` keep their stored value; send `null` to clear |

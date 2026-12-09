@@ -194,7 +194,7 @@ func (s *Store) SetConnectorCheck(ctx context.Context, id uuid.UUID, ok bool, ms
 // FirstActiveConnector returns the oldest active connector of a kind, if any.
 func (s *Store) FirstActiveConnector(ctx context.Context, kind connector.Kind) (*store.Connector, error) {
 	c, err := s.scanConnector(s.r.QueryRow(ctx, "SELECT "+connectorColumns+
-		" FROM connectors WHERE kind=$1 AND is_active ORDER BY created_at LIMIT 1", string(kind)))
+		" FROM connectors WHERE kind=$1 AND is_active ORDER BY created_at, id LIMIT 1", string(kind)))
 	return c, NotFound(err)
 }
 
