@@ -184,6 +184,85 @@ function ActionPicker({
   );
 }
 
+// The loaded publishers don't include the post's publisher: it was deleted, or it isn't a publisher
+// (the page only lists publishers, so it can't tell which). Approval can't publish then.
+const UNKNOWN_PUBLISHER = "Not a publisher connector, or it no longer exists";
+
+// PublishTarget shows where approving a post sends it: the post's publisher, else the first active one
+// (as the server resolves it), and the accounts picked for it. `publishers` is undefined until the list
+// loads, so nothing is claimed about the publisher before then.
+function PublishTarget({
+  draft,
+  publishers,
+  error,
+  types,
+}: {
+  draft: PostDraft;
+  publishers: Connector[] | undefined;
+  error: string | null;
+  types: ConnectorSpec[];
+}) {
+  const publisher = publishers && effectivePublisher(draft, publishers);
+  // Why the server's approvablePost would refuse this post, in its order; null when approval publishes.
+  const blocked = !publisher
+    ? draft.publisher_connector_id
+      ? "Choose another publisher before approving."
+      : "Add an active publisher connector before approving."
+    : !publisher.is_active
+      ? "This publisher is disabled: enable it or choose another before approving."
+      : !types.some((t) => t.type === publisher.type)
+        ? "This server does not know this publisher's type: choose another before approving."
+        : accountMode(publisher, types) === "required" && draft.accounts.length === 0
+          ? "Pick at least one account before approving."
+          : null;
+  const accounts = useAsync(
+    () => (publisher && draft.accounts.length ? api.connectorAccounts(publisher.id) : Promise.resolve([])),
+    [publisher?.id, draft.accounts.length > 0],
+  );
+  const accountName = (id: string) => {
+    const a = accounts.data?.find((x) => x.id === id);
+    return a ? (a.tag ? `${a.name} · ${a.tag}` : a.name) : id;
+  };
+  return (
+    <div className="space-y-3 text-sm">
+      <div>
+        <div className="mb-1 text-xs font-medium text-fg-3">Publisher</div>
+        {!publishers ? (
+          error ? (
+            <span className="text-red-600 dark:text-red-400">Couldn&apos;t load the publishers: {error}</span>
+          ) : (
+            <span className="text-fg-3">Loading…</span>
+          )
+        ) : publisher ? (
+          <>
+            {publisher.name}
+            {!publisher.is_active && <span className="text-red-600 dark:text-red-400"> (inactive)</span>}
+            {!draft.publisher_connector_id && <span className="text-xs text-fg-3"> (first active publisher)</span>}
+          </>
+        ) : draft.publisher_connector_id ? (
+          <span className="text-red-600 dark:text-red-400">{UNKNOWN_PUBLISHER}</span>
+        ) : (
+          <span className="text-fg-3">None</span>
+        )}
+      </div>
+      <div>
+        <div className="mb-1 text-xs font-medium text-fg-3">Accounts</div>
+        {draft.accounts.length ? (
+          draft.accounts.map(accountName).join(", ")
+        ) : (
+          <span className="text-fg-3">None chosen</span>
+        )}
+      </div>
+      {publishers &&
+        (blocked ? (
+          <p className="text-xs text-red-600 dark:text-red-400">{blocked}</p>
+        ) : (
+          <p className="text-xs text-fg-3">Approving publishes through this publisher; no action connector is used.</p>
+        ))}
+    </div>
+  );
+}
+
 // NewDeliverable is the page without an id: write a document and submit it.
 function NewDeliverable({ kinds, actions }: { kinds: DeliverableKind[]; actions: Connector[] }) {
   const router = useRouter();
@@ -197,6 +276,7 @@ function NewDeliverable({ kinds, actions }: { kinds: DeliverableKind[]; actions:
     action_connector_id: null,
   });
   const [busy, setBusy] = useState<"draft" | "submit" | null>(null);
+  const chosen = kinds.find((k) => k.id === kind);
   const create = async (submit: boolean) => {
     setBusy(submit ? "submit" : "draft");
     try {
@@ -204,7 +284,7 @@ function NewDeliverable({ kinds, actions }: { kinds: DeliverableKind[]; actions:
         kind,
         title: draft.title,
         payload: draft.payload,
-        action_connector_id: draft.action_connector_id,
+        action_connector_id: chosen?.built_in ? undefined : draft.action_connector_id,
         submit,
       });
       toast.success(submit ? "Submitted for review" : "Saved as a draft");
@@ -214,7 +294,6 @@ function NewDeliverable({ kinds, actions }: { kinds: DeliverableKind[]; actions:
       setBusy(null);
     }
   };
-  const chosen = kinds.find((k) => k.id === kind);
   return (
     <div>
       <div className="mb-2">
@@ -277,13 +356,17 @@ function NewDeliverable({ kinds, actions }: { kinds: DeliverableKind[]; actions:
         </Card>
         <Card>
           <div className="p-4">
-            <ActionPicker
-              value={draft.action_connector_id}
-              onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
-              actions={actions}
-              readOnly={false}
-            />
-            {chosen?.description && <p className="mt-3 text-xs text-fg-3">{chosen.description}</p>}
+            {!chosen?.built_in && (
+              <ActionPicker
+                value={draft.action_connector_id}
+                onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
+                actions={actions}
+                readOnly={false}
+              />
+            )}
+            {chosen?.description && (
+              <p className="mt-3 text-xs text-fg-3 first:mt-0">{chosen.description}</p>
+            )}
           </div>
         </Card>
       </div>
@@ -389,6 +472,10 @@ function DeliverableView() {
 
   const external = Object.entries(d.external_ids ?? {});
   const resultEntries = Object.entries(d.result ?? {});
+  // Only once the publishers have loaded: while loading or after a failed load the server decides.
+  const postDraft = d.kind === "post" ? postDraftOf(draft.title, draft.payload) : null;
+  const unknownPublisher =
+    !!postDraft?.publisher_connector_id && !!publishers.data && !effectivePublisher(postDraft, publishers.data);
 
   return (
     <div>
@@ -449,6 +536,8 @@ function DeliverableView() {
               <Button
                 variant="success"
                 loading={busy === "approve"}
+                disabled={unknownPublisher}
+                title={unknownPublisher ? `${UNKNOWN_PUBLISHER}: choose another publisher before approving.` : undefined}
                 onClick={async () => {
                   if (d.kind === "post") {
                     const pd = postDraftOf(draft.title, draft.payload);
@@ -587,12 +676,23 @@ function DeliverableView() {
           <Card>
             <CardHeader title={d.kind === "post" ? "Publishing" : "Delivery"} />
             <div className="p-4">
-              <ActionPicker
-                value={draft.action_connector_id}
-                onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
-                actions={actions.data ?? []}
-                readOnly={!editable}
-              />
+              {!kind?.built_in ? (
+                <ActionPicker
+                  value={draft.action_connector_id}
+                  onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
+                  actions={actions.data ?? []}
+                  readOnly={!editable}
+                />
+              ) : d.kind === "post" ? (
+                <PublishTarget
+                  draft={postDraftOf(draft.title, draft.payload)}
+                  publishers={publishers.data}
+                  error={publishers.error}
+                  types={meta.connector_types}
+                />
+              ) : (
+                <p className="text-sm text-fg-3">This kind acts by itself on approval; no action connector is used.</p>
+              )}
               {resultEntries.length > 0 && (
                 <div className="mt-3">
                   <div className="mb-1 text-xs font-medium text-fg-3">What the action reported</div>
