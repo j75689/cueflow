@@ -151,7 +151,7 @@ stores it as the item's `action_connector_id`. Nothing they can call acts on an 
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| GET | `/connectors?kind=source` | | → `[Connector]`, each with `is_default`: `true` on the oldest active (first created) connector of its kind, the one used when nothing names a connector |
+| GET | `/connectors?kind=source` | | → `[Connector]`, each with `is_default`: `true` on the oldest active (first created) connector of its kind, the one used when nothing names a connector (ties on `created_at` go to the lower `id`). Always present; the list order (`kind`, `name`) is unchanged |
 | POST | `/connectors` | `{name,type,is_active?,config:{...all fields incl. secrets}}` | server splits secret fields and encrypts them (AES-256-GCM) |
 | GET | `/connectors/{id}` | | |
 | PATCH | `/connectors/{id}` | `{name?,is_active?,config?}` | secret keys omitted or `""` keep their stored value; send `null` to clear |
