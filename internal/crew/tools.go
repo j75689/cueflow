@@ -23,6 +23,8 @@ type tool struct {
 	// result is saved as a task file (saveLargeResult). Tools that report CueFlow's own state stay
 	// inline, so the task's files hold what the agent gathered, not dumps of the board.
 	saveLarge bool
+	// forAgent is ToolSpec.ForAgent.
+	forAgent func(ctx context.Context, d Deps, a *store.Agent) (string, map[string]any)
 }
 
 // outcome is set by a terminal tool and ends the run.

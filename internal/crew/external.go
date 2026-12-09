@@ -31,6 +31,14 @@ var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
 // the tools of its MCP servers that are not denied.
 func (c *Crew) agentTools(ctx context.Context, a *store.Agent) []tool {
 	out := toolsFor(a)
+	for i, t := range out {
+		if t.forAgent == nil {
+			continue
+		}
+		if desc, schema := t.forAgent(ctx, Deps{Store: c.store, Hub: c.hub, Broker: c.broker, Logger: c.logger}, a); schema != nil {
+			out[i].description, out[i].schema = desc, schema
+		}
+	}
 	used := map[string]bool{}
 	for _, t := range toolCatalog() {
 		used[t.name] = true
