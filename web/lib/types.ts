@@ -218,7 +218,7 @@ export interface Deliverable {
   result: Record<string, unknown>;
   attempts: number;
   version: number;
-  created_by: string;
+  created_by: "system_agent" | "human_reviewer" | "system_worker";
   acted_at: string | null;
   created_at: string;
   updated_at: string;
