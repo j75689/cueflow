@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.10.0](https://github.com/j75689/cueflow/compare/v1.9.0...v1.10.0) (2026-12-09)
+
+
+### Features
+
+* **deliverable:** let agents choose the action connector ([#159](https://github.com/j75689/cueflow/issues/159)) ([455cce7](https://github.com/j75689/cueflow/commit/455cce734d1c8777862c9c0f23661748cf66042d))
+
+
+### Bug Fixes
+
+* **deliverables:** name the connector the worker uses as the default action ([#165](https://github.com/j75689/cueflow/issues/165)) ([92792dc](https://github.com/j75689/cueflow/commit/92792dc0b3d1bcad3ff0bf90ff75046e4886b29d))
+* **deliverable:** stop presetting an action on built-in kinds ([#164](https://github.com/j75689/cueflow/issues/164)) ([ed96ed7](https://github.com/j75689/cueflow/commit/ed96ed71ff0c611dcd2bb3530120139c96fb6742)), closes [#162](https://github.com/j75689/cueflow/issues/162)
+* **web:** hide action connector picker for built-in deliverable kinds ([#158](https://github.com/j75689/cueflow/issues/158)) ([9afe20f](https://github.com/j75689/cueflow/commit/9afe20f1dad27ff0387fbffad1a266449027f799))
+
+
+### Documentation
+
+* **deliverable:** say built-in kinds ignore action in create_deliverable ([#166](https://github.com/j75689/cueflow/issues/166)) ([3a3a056](https://github.com/j75689/cueflow/commit/3a3a0563767e78224b2a495de7cf29ddcc4229ac))
+* describe agent action connectors ([#161](https://github.com/j75689/cueflow/issues/161)) ([0315a5b](https://github.com/j75689/cueflow/commit/0315a5bc7640747d475e28c4632e7ed6614ec30e))
+
 ## [1.9.0](https://github.com/j75689/cueflow/compare/v1.8.0...v1.9.0) (2026-12-04)
 
 
