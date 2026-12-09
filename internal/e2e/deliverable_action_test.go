@@ -1,0 +1,155 @@
+package e2e
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	"github.com/j75689/cueflow/internal/deliverable"
+	"github.com/j75689/cueflow/internal/llm"
+	"github.com/j75689/cueflow/internal/store"
+)
+
+// An agent chooses which of its action connectors a deliverable goes to once approved: with one it
+// is preset, with several the agent picks or leaves it to the reviewer, an unknown name is refused,
+// and the reviewer's pick at approval wins.
+func TestAgentChoosesDeliverableAction(t *testing.T) {
+	e, team := crewSetup(t)
+	ctx := context.Background()
+	chief := team["chief"]
+	fakeA, fakeB := &actionServer{}, &actionServer{}
+	tsA, tsB := fakeA.start(t), fakeB.start(t)
+	var wikiA, wikiB, other store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki A", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": tsA.URL, "description": "Product A docs"}}, &wikiA)
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki B", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": tsB.URL}}, &wikiB)
+	e.do("POST", "/connectors", map[string]any{"name": "wiki a", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": tsB.URL}}, &other)
+
+	// (e) Only action connectors, with distinct names.
+	if len(chief.ActionConnectorIDs) != 0 || chief.ActionConnectorIDs == nil {
+		t.Fatalf("new agent's action connectors: %#v", chief.ActionConnectorIDs)
+	}
+	var apiErr struct {
+		Error struct{ Message string } `json:"error"`
+	}
+	var feed store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Feed", "type": "rss", "config": map[string]any{"url": "http://example.invalid/feed"}}, &feed)
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{feed.ID.String()}}, &apiErr); code != 400 ||
+		!strings.Contains(apiErr.Error.Message, "is not an action connector") {
+		t.Fatalf("non-action connector accepted: %d %+v", code, apiErr)
+	}
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String(), other.ID.String()}}, &apiErr); code != 400 ||
+		!strings.Contains(apiErr.Error.Message, "distinct names") {
+		t.Fatalf("same-named actions accepted: %d %+v", code, apiErr)
+	}
+
+	// run has the chief call create_deliverable once per args and returns the tool it was offered,
+	// the tool results and the task's deliverables.
+	run := func(args ...map[string]any) (llm.Tool, []llm.Message, []*deliverable.Deliverable) {
+		var offered llm.Tool
+		var results []llm.Message
+		setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+			for _, tl := range req.Tools {
+				if tl.Name == "create_deliverable" {
+					offered = tl
+				}
+			}
+			if results = toolResults(req); len(results) == 0 {
+				var pairs []any
+				for _, a := range args {
+					a["title"], a["payload"] = "Release notes", map[string]any{"content": "# Notes"}
+					pairs = append(pairs, "create_deliverable", a)
+				}
+				return calls(pairs...)
+			}
+			return calls("complete_task", map[string]any{"summary": "done"})
+		})
+		var task store.Task
+		e.do("POST", "/tasks", map[string]any{"title": "Write the release notes", "assignee_agent_id": chief.ID}, &task)
+		e.crew.RunPending(ctx, 2)
+		refs, err := e.ds.ForTask(ctx, task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ds []*deliverable.Deliverable
+		for _, r := range refs {
+			d, _ := e.ds.Get(ctx, r.ID)
+			ds = append(ds, d)
+		}
+		return offered, results, ds
+	}
+	actionOf := func(d *deliverable.Deliverable) string {
+		switch {
+		case d.ActionConnectorID == nil:
+			return ""
+		case *d.ActionConnectorID == wikiA.ID:
+			return "A"
+		case *d.ActionConnectorID == wikiB.ID:
+			return "B"
+		}
+		return "?"
+	}
+
+	// Without action connectors there is nothing to choose.
+	offered, _, ds := run(map[string]any{})
+	if strings.Contains(string(mustJSON(t, offered.Schema)), `"action"`) || len(ds) != 1 || actionOf(ds[0]) != "" {
+		t.Fatalf("no actions: %s %+v", mustJSON(t, offered.Schema), ds)
+	}
+
+	// (a) One action: omitted → preset to it.
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String()}}, nil); code != 200 {
+		t.Fatalf("set one action: %d", code)
+	}
+	offered, results, ds := run(map[string]any{})
+	if !strings.Contains(offered.Description, "- Wiki A: Product A docs") || len(ds) != 1 || actionOf(ds[0]) != "A" ||
+		!strings.Contains(results[0].Content, "Once approved it goes to Wiki A.") {
+		t.Fatalf("one action: %q %+v %+v", offered.Description, results, ds)
+	}
+	presetA := ds[0]
+
+	// (b) Two actions: the agent picks B, or leaves it to the reviewer.
+	var got store.Agent
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String(), wikiB.ID.String()}}, &got); code != 200 ||
+		len(got.ActionConnectorIDs) != 2 {
+		t.Fatalf("set two actions: %d %+v", code, got.ActionConnectorIDs)
+	}
+	offered, results, ds = run(map[string]any{"action": "wiki b"}, map[string]any{})
+	if !strings.Contains(string(mustJSON(t, offered.Schema)), `"enum":["Wiki A","Wiki B"]`) || len(ds) != 2 {
+		t.Fatalf("two actions: %s %+v", mustJSON(t, offered.Schema), ds)
+	}
+	byAction := map[string]int{}
+	for _, d := range ds {
+		byAction[actionOf(d)]++
+	}
+	if byAction["B"] != 1 || byAction[""] != 1 || !strings.Contains(results[1].Content, "The reviewer chooses where it goes.") {
+		t.Fatalf("two actions, B and omitted: %v %+v", byAction, results)
+	}
+
+	// (c) An unknown name is refused, and nothing is created.
+	_, results, ds = run(map[string]any{"action": "Nope"})
+	if len(ds) != 0 || !strings.HasPrefix(results[0].Content, "error:") ||
+		!strings.Contains(results[0].Content, `unknown action "Nope"; choose one of: Wiki A, Wiki B`) {
+		t.Fatalf("unknown action: %+v %+v", results, ds)
+	}
+
+	// (d) The reviewer's pick at approval wins over the agent's preset.
+	if code := e.do("POST", "/deliverables/"+presetA.ID.String()+"/approve", map[string]any{"action_connector_id": wikiB.ID}, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	e.deliverer.Tick(ctx)
+	d, _ := e.ds.Get(ctx, presetA.ID)
+	if d.Status != deliverable.StatusDone || actionOf(d) != "B" || len(fakeA.calls()) != 0 || len(fakeB.calls()) != 1 {
+		t.Fatalf("reviewer's pick: %+v (A %d, B %d calls)", d, len(fakeA.calls()), len(fakeB.calls()))
+	}
+}
+
+func mustJSON(t *testing.T, v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}

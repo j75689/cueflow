@@ -151,26 +151,33 @@ function ActionPicker({
   onChange,
   actions,
   readOnly,
+  preset = null,
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   actions: Connector[];
   readOnly: boolean;
+  /** The action the agent chose when it created the item, if any. */
+  preset?: string | null;
 }) {
   const active = actions.filter((c) => c.is_active);
+  // A preset the agent chose stays listed even if its connector was deactivated since.
+  const chosen = actions.find((c) => c.id === value && !c.is_active);
   return (
     <Field
       label="Action after approval"
       help={
-        active.length === 0
+        active.length === 0 && !chosen
           ? "No action connector is configured: approving marks the item done with nothing run."
-          : "Which action connector runs once this is approved (default: the first active one)."
+          : preset && value === preset
+            ? "Preset by the agent; change it before approving."
+            : "Which action connector runs once this is approved (default: the first active one)."
       }
     >
       <Select
         aria-label="Action connector"
         value={value ?? ""}
-        disabled={readOnly || active.length === 0}
+        disabled={readOnly || (active.length === 0 && !chosen)}
         onChange={(e) => onChange(e.target.value || null)}
       >
         <option value="">{active.length ? `Default (${active[0].name})` : "None"}</option>
@@ -179,6 +186,7 @@ function ActionPicker({
             {c.name}
           </option>
         ))}
+        {chosen && <option value={chosen.id}>{chosen.name} (inactive)</option>}
       </Select>
     </Field>
   );
@@ -592,6 +600,7 @@ function DeliverableView() {
                 onChange={(v) => setDraft({ ...draft, action_connector_id: v })}
                 actions={actions.data ?? []}
                 readOnly={!editable}
+                preset={d.created_by === "agent" ? d.action_connector_id : null}
               />
               {resultEntries.length > 0 && (
                 <div className="mt-3">
