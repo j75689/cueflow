@@ -32,8 +32,9 @@ review queue. It moves `DRAFT → PENDING_REVIEW → APPROVED | REJECTED`; an ap
 worker acts on it (`DONE` or `FAILED`, and a failed one can be retried). Nothing acts before a human approves.
 
 - **Acting**: a kind can act by itself (the content module's `post` publishes); otherwise the worker calls the
-  org's `action` connector (`mcp_action`, see [connectors.md](connectors.md)). An org with neither is done at
-  approval: the review was the point.
+  org's `action` connector (`mcp_action`, see [connectors.md](connectors.md)): the one the reviewer picks, else the
+  one the agent chose with `create_deliverable`'s `action` ([agentic-flow §4](agentic-flow.md#choosing-where-a-deliverable-goes)),
+  else the first active one. An org with neither is done at approval: the review was the point.
 - **Approving**: a kind can refuse an approval its action could not carry out (its `Approve` hook, run on the
   item inside the approval). `post` refuses one with no publisher to use, or no accounts for a publisher that
   needs them; the approve endpoints answer `400 invalid_argument` with the reason.

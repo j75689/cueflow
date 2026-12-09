@@ -133,8 +133,8 @@ and `deliverable_transitions`; `/stats` adds `deliverables_by_status`; `GET /tas
 ```
 
 Agents with the `deliverables` capability get `create_deliverable`, `list_deliverables`, `get_deliverable` and
-`revise_deliverable`;
-nothing they can call acts on an item.
+`revise_deliverable`; with `action_connector_ids` on the agent, `create_deliverable` also takes `action` (a connector name) and
+stores it as the item's `action_connector_id`. Nothing they can call acts on an item.
 
 ## Connectors (plugins)
 

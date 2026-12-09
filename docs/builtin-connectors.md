@@ -12,7 +12,7 @@ their forms are generated from the plugin's config schema. To write a new one, s
 | Search | `searxng` (self-hosted) · `tavily` |
 | LLM | `openai` (OpenAI, OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI, any OpenAI-compatible) · `anthropic` (Claude API) · `anthropic_bedrock` (Claude on Amazon Bedrock) · `anthropic_vertex` (Claude on Google Vertex AI) · `gemini_vertex` (Gemini on Google Vertex AI) |
 | Notifier | `telegram` (a bot messages a chat, group, channel or forum topic) · `smtp` (email). Each org picks one for its task alerts ([agentic-flow §6.2](agentic-flow.md#62-how-runs-end)) |
-| Action | `mcp_action` - hands approved deliverables to one tool of an MCP server you run (`deliver` by default, arguments `{id, kind, title, payload, previous}`); only the worker calls it |
+| Action | `mcp_action` - hands approved deliverables to one tool of an MCP server you run (`deliver` by default, arguments `{id, kind, title, payload, previous}`); only the worker calls it. Its optional **Description** (`description`) is shown to agents choosing where a deliverable goes ([agentic-flow §4](agentic-flow.md#choosing-where-a-deliverable-goes)) |
 | Agent tools | `mcp_server` - any MCP server (HTTP or stdio); each tool set to allow, ask (you approve each call) or deny. Over HTTP it can send secret headers (stored encrypted), such as a Cloudflare Access service token |
 | Image generation | `openai_image` (OpenAI / Azure / compatible) · `gemini_image` (AI Studio key) · `vertex_image` (Vertex AI, ADC) · `comfyui` (self-hosted) |
 | Runtime | `acp_agent` (an external agent on the CueFlow host) · `runner_pool` (an external agent on a [runner](external-agents.md#run-agents-on-your-own-machine-runners)) · `external` (a self-driven agent) |
@@ -68,6 +68,18 @@ A Secret headers line with an empty value or an invalid name, or an Extra header
 or a control character in its value, used to be saved and fail (or, for the empty secret value, be sent empty) on each
 request; now Test connection reports it and agents leave that server out of their tools. Saving still accepts it, so
 after upgrading, click **Test connection** on each Streamable HTTP/SSE MCP server connector.
+
+## Action connectors for agents
+
+An agent's deliverables go to the action connectors ticked under **Action connectors** in its settings; see
+[agentic-flow §4](agentic-flow.md#choosing-where-a-deliverable-goes) for how it chooses and how a reviewer overrides.
+Give each action connector a distinct name (two linked to the same agent must differ, ignoring case) and fill in
+**Description** so the model can tell them apart; `kinds` only refuses items, it does not route them.
+
+**Upgrading.** Migration `0029_agent_action_connectors.sql` (PostgreSQL and SQLite) adds `action_connector_ids` to
+agents. Existing agents get an empty list and behave as before: unpicked approvals still go to the first active action
+connector. Saving an agent returns `400` for an id that is not an action connector, a repeated id, or two linked
+connectors with the same name; an update that does not send `action_connector_ids` does not re-check them.
 
 ## Web search
 
