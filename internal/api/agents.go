@@ -209,9 +209,13 @@ func (s *Server) updateAgent(w http.ResponseWriter, r *http.Request) {
 		s.Fail(w, err)
 		return
 	}
-	if err := s.checkActions(r.Context(), a.ActionConnectorIDs); err != nil {
-		s.Fail(w, err)
-		return
+	// Only a list the body sends: a stored one may name a connector since deleted or renamed, and
+	// that must not block unrelated updates such as pausing the agent.
+	if body.ActionConnectorIDs != nil {
+		if err := s.checkActions(r.Context(), a.ActionConnectorIDs); err != nil {
+			s.Fail(w, err)
+			return
+		}
 	}
 	out, err := s.Store.UpdateAgent(r.Context(), a)
 	if err != nil {

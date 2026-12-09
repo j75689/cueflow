@@ -146,6 +146,45 @@ func TestAgentChoosesDeliverableAction(t *testing.T) {
 	}
 }
 
+// A linked action connector renamed to a clash or deleted does not block agent updates that leave
+// the action connectors alone, such as the pause toggle.
+func TestAgentUpdateKeepsStaleActions(t *testing.T) {
+	e, team := crewSetup(t)
+	chief := team["chief"]
+	var wikiA, wikiB store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki A", "type": "mcp_action", "config": map[string]any{"endpoint_url": "http://example.invalid/a"}}, &wikiA)
+	e.do("POST", "/connectors", map[string]any{"name": "Wiki B", "type": "mcp_action", "config": map[string]any{"endpoint_url": "http://example.invalid/b"}}, &wikiB)
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String(), wikiB.ID.String()}}, nil); code != 200 {
+		t.Fatalf("link actions: %d", code)
+	}
+	pause := func(step string, active bool) {
+		t.Helper()
+		var got store.Agent
+		if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"is_active": active}, &got); code != 200 ||
+			got.IsActive != active || len(got.ActionConnectorIDs) != 2 {
+			t.Fatalf("%s: %d %+v", step, code, got)
+		}
+	}
+
+	if code := e.do("PATCH", "/connectors/"+wikiB.ID.String(), map[string]any{"name": "wiki a"}, nil); code != 200 {
+		t.Fatalf("rename: %d", code)
+	}
+	pause("after rename to a clash", false)
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String(), wikiB.ID.String()}}, nil); code != 400 {
+		t.Fatalf("sending the clashing list must still be refused: %d", code)
+	}
+
+	if code := e.do("DELETE", "/connectors/"+wikiB.ID.String(), nil, nil); code != 204 {
+		t.Fatalf("delete: %d", code)
+	}
+	pause("after delete", true)
+	var got store.Agent
+	if code := e.do("PATCH", "/agents/"+chief.ID.String(), map[string]any{"action_connector_ids": []string{wikiA.ID.String()}}, &got); code != 200 ||
+		len(got.ActionConnectorIDs) != 1 {
+		t.Fatalf("unlink the deleted one: %d %+v", code, got.ActionConnectorIDs)
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {
