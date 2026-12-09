@@ -185,9 +185,32 @@ function ActionPicker({
 }
 
 // PublishTarget shows where approving a post sends it: the post's publisher, else the first active one
-// (as the server resolves it), and the accounts picked for it.
-function PublishTarget({ draft, publishers }: { draft: PostDraft; publishers: Connector[] }) {
-  const publisher = effectivePublisher(draft, publishers);
+// (as the server resolves it), and the accounts picked for it. `publishers` is undefined until the list
+// loads, so nothing is claimed about the publisher before then.
+function PublishTarget({
+  draft,
+  publishers,
+  error,
+  types,
+}: {
+  draft: PostDraft;
+  publishers: Connector[] | undefined;
+  error: string | null;
+  types: ConnectorSpec[];
+}) {
+  const publisher = publishers && effectivePublisher(draft, publishers);
+  // Why the server's approvablePost would refuse this post, in its order; null when approval publishes.
+  const blocked = !publisher
+    ? draft.publisher_connector_id
+      ? "Choose another publisher before approving."
+      : "Add an active publisher connector before approving."
+    : !publisher.is_active
+      ? "This publisher is disabled: enable it or choose another before approving."
+      : !types.some((t) => t.type === publisher.type)
+        ? "This server does not know this publisher's type: choose another before approving."
+        : accountMode(publisher, types) === "required" && draft.accounts.length === 0
+          ? "Pick at least one account before approving."
+          : null;
   const accounts = useAsync(
     () => (publisher && draft.accounts.length ? api.connectorAccounts(publisher.id) : Promise.resolve([])),
     [publisher?.id, draft.accounts.length > 0],
@@ -200,14 +223,22 @@ function PublishTarget({ draft, publishers }: { draft: PostDraft; publishers: Co
     <div className="space-y-3 text-sm">
       <div>
         <div className="mb-1 text-xs font-medium text-fg-3">Publisher</div>
-        {draft.publisher_connector_id ? (
-          (publisher?.name ?? <span className="text-red-600 dark:text-red-400">A connector that no longer exists</span>)
+        {!publishers ? (
+          error ? (
+            <span className="text-red-600 dark:text-red-400">Couldn&apos;t load the publishers: {error}</span>
+          ) : (
+            <span className="text-fg-3">Loading…</span>
+          )
         ) : publisher ? (
           <>
-            {publisher.name} <span className="text-xs text-fg-3">(first active publisher)</span>
+            {publisher.name}
+            {!publisher.is_active && <span className="text-red-600 dark:text-red-400"> (inactive)</span>}
+            {!draft.publisher_connector_id && <span className="text-xs text-fg-3"> (first active publisher)</span>}
           </>
+        ) : draft.publisher_connector_id ? (
+          <span className="text-red-600 dark:text-red-400">A connector that no longer exists</span>
         ) : (
-          <span className="text-fg-3">None: add an active publisher connector before approving.</span>
+          <span className="text-fg-3">None</span>
         )}
       </div>
       <div>
@@ -218,7 +249,12 @@ function PublishTarget({ draft, publishers }: { draft: PostDraft; publishers: Co
           <span className="text-fg-3">None chosen</span>
         )}
       </div>
-      <p className="text-xs text-fg-3">Approving publishes through this publisher; no action connector is used.</p>
+      {publishers &&
+        (blocked ? (
+          <p className="text-xs text-red-600 dark:text-red-400">{blocked}</p>
+        ) : (
+          <p className="text-xs text-fg-3">Approving publishes through this publisher; no action connector is used.</p>
+        ))}
     </div>
   );
 }
@@ -638,7 +674,12 @@ function DeliverableView() {
                   readOnly={!editable}
                 />
               ) : d.kind === "post" ? (
-                <PublishTarget draft={postDraftOf(draft.title, draft.payload)} publishers={publishers.data ?? []} />
+                <PublishTarget
+                  draft={postDraftOf(draft.title, draft.payload)}
+                  publishers={publishers.data}
+                  error={publishers.error}
+                  types={meta.connector_types}
+                />
               ) : (
                 <p className="text-sm text-fg-3">This kind acts by itself on approval; no action connector is used.</p>
               )}
