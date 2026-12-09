@@ -36,7 +36,7 @@ func (s *Server) mcpHandler() http.Handler {
 	type agentKey struct{}
 	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
 		if a, ok := r.Context().Value(agentKey{}).(*store.Agent); ok {
-			return s.Crew.AgentMCPServer(a)
+			return s.Crew.AgentMCPServer(r.Context(), a)
 		}
 		return operator
 	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})

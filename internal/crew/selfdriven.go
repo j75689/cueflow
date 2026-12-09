@@ -37,7 +37,7 @@ func (c *Crew) isSelfDriven(ctx context.Context, a *store.Agent) bool {
 }
 
 // AgentMCPServer is the tool server for one self-driven agent, acting with that agent's identity.
-func (c *Crew) AgentMCPServer(a *store.Agent) *mcp.Server {
+func (c *Crew) AgentMCPServer(ctx context.Context, a *store.Agent) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "cueflow", Version: version.Version}, &mcp.ServerOptions{Capabilities: mcpx.StatelessCapabilities()})
 	mcpx.KeepToolAnswers(srv)
 	add := func(name, desc string, schema map[string]any, fn func(ctx context.Context, args json.RawMessage) (string, bool)) {
@@ -137,7 +137,7 @@ func (c *Crew) AgentMCPServer(a *store.Agent) *mcp.Server {
 		})
 
 	// The same tools built-in agents have, scoped to the claimed task.
-	available := toolsFor(a)
+	available := c.builtinTools(ctx, a)
 	byName := map[string]tool{}
 	for _, t := range available {
 		byName[t.name] = t
