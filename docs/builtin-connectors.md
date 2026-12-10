@@ -77,9 +77,14 @@ Give each action connector a distinct name (two linked to the same agent must di
 **Description** so the model can tell them apart; `kinds` only refuses items, it does not route them.
 
 **Upgrading.** Migration `0029_agent_action_connectors.sql` (PostgreSQL and SQLite) adds `action_connector_ids` to
-agents. Existing agents get an empty list and behave as before: unpicked approvals still go to the oldest active (first created)
-action connector. Saving an agent returns `400` for an id that is not an action connector, a repeated id, or two linked
+agents. Existing agents get an empty list. Saving an agent returns `400` for an id that is not an action connector, a repeated id, or two linked
 connectors with the same name; an update that does not send `action_connector_ids` does not re-check them.
+
+**Upgrading.** An approved deliverable with no action chosen no longer falls back to the oldest active (first created)
+action connector: nothing runs and it is `DONE` at approval. This also applies to items already waiting in
+`PENDING_REVIEW` (no migration). If you relied on the fallback, those deliverables stop being delivered: pick an action
+on the deliverable's page before approving, or link the connector to the agent under **Action connectors** (an agent
+with exactly one usable connector presets it).
 
 ## Web search
 

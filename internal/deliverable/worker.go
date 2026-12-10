@@ -10,7 +10,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/j75689/cueflow/internal/connector"
-	"github.com/j75689/cueflow/internal/domain"
 	"github.com/j75689/cueflow/internal/events"
 	"github.com/j75689/cueflow/internal/guard"
 	"github.com/j75689/cueflow/internal/hub"
@@ -21,8 +20,8 @@ import (
 const KindDeliver jobs.Kind = "deliver"
 
 // Worker is the only code path that calls an action connector, and only for items a human
-// approved: APPROVED -> QUEUED -> (act) -> DONE | FAILED. An item whose org has no action
-// connector is DONE as soon as it is approved: the review itself was the point.
+// approved: APPROVED -> QUEUED -> (act) -> DONE | FAILED. An item with no action chosen is DONE
+// as soon as it is approved: the review itself was the point.
 type Worker struct {
 	store   Store
 	hub     *hub.Hub
@@ -142,8 +141,8 @@ func (w *Worker) failExpired(ctx context.Context) error {
 	return nil
 }
 
-// errNoAction means the org has no action connector: approval is the end of the road.
-var errNoAction = errors.New("no action connector")
+// errNoAction means no action was chosen: approval is the end of the road.
+var errNoAction = errors.New("no action chosen")
 
 func (w *Worker) act(ctx context.Context, d *Deliverable) {
 	log := w.logger.With("deliverable", d.ID)
@@ -155,7 +154,7 @@ func (w *Worker) act(ctx context.Context, d *Deliverable) {
 	empty := ""
 	if errors.Is(err, errNoAction) {
 		if _, terr := w.store.Transition(context.Background(), d.ID, StatusDone, ActionDone, ActorWorker,
-			"approved; no action connector configured, nothing to run", &TransitionOpts{ActedAt: &now, ErrorMessage: &empty}); terr != nil {
+			"approved; no action chosen, nothing to run", &TransitionOpts{ActedAt: &now, ErrorMessage: &empty}); terr != nil {
 			log.Error("mark done", "err", terr)
 		}
 		w.broker.Publish(d.OrgID, "deliverable.updated", map[string]any{"id": d.ID, "status": StatusDone})
@@ -205,7 +204,7 @@ func (w *Worker) doAct(ctx context.Context, d *Deliverable) (*connector.ActResul
 		}
 		return res, nil
 	}
-	actionID, err := w.resolveAction(ctx, d)
+	actionID, err := w.resolveAction(d)
 	if err != nil {
 		return nil, err
 	}
@@ -235,16 +234,9 @@ func (w *Worker) doAct(ctx context.Context, d *Deliverable) (*connector.ActResul
 	return res, nil
 }
 
-func (w *Worker) resolveAction(ctx context.Context, d *Deliverable) (uuid.UUID, error) {
-	if d.ActionConnectorID != nil {
-		return *d.ActionConnectorID, nil
-	}
-	c, err := w.store.FirstActiveConnector(ctx, connector.KindAction)
-	if errors.Is(err, domain.ErrNotFound) {
+func (w *Worker) resolveAction(d *Deliverable) (uuid.UUID, error) {
+	if d.ActionConnectorID == nil {
 		return uuid.Nil, errNoAction
 	}
-	if err != nil {
-		return uuid.Nil, err
-	}
-	return c.ID, nil
+	return *d.ActionConnectorID, nil
 }

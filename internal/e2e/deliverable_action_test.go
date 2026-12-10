@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/j75689/cueflow/internal/deliverable"
 	"github.com/j75689/cueflow/internal/llm"
@@ -254,82 +251,53 @@ func TestAgentUpdateKeepsStaleActions(t *testing.T) {
 	}
 }
 
-// GET /connectors marks as default the action connector an item with no pick goes to: the oldest
-// active one, not the first by name; on equal created_at the lower id; an inactive one never.
+// An item approved with no action chosen runs nothing, even with active action connectors: it is
+// DONE with no call made, and GET /connectors marks no action connector as default. Other kinds
+// keep their default.
 func TestDefaultActionConnector(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	fakeAlpha, fakeZeta, fakeOld := &actionServer{}, &actionServer{}, &actionServer{}
-	var alpha, zeta, old store.Connector
+	fakeAlpha, fakeZeta := &actionServer{}, &actionServer{}
+	var alpha, zeta, rt store.Connector
 	e.do("POST", "/connectors", map[string]any{"name": "Alpha", "type": "mcp_action",
 		"config": map[string]any{"endpoint_url": fakeAlpha.start(t).URL}}, &alpha)
 	e.do("POST", "/connectors", map[string]any{"name": "Zeta", "type": "mcp_action",
 		"config": map[string]any{"endpoint_url": fakeZeta.start(t).URL}}, &zeta)
-	e.do("POST", "/connectors", map[string]any{"name": "Old", "type": "mcp_action", "is_active": false,
-		"config": map[string]any{"endpoint_url": fakeOld.start(t).URL}}, &old)
-	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	backdate := func(c store.Connector, at time.Time) {
-		t.Helper()
-		if n, err := e.db.Update(ctx, "connectors", map[string]any{"created_at": at}, map[string]any{"id": c.ID}); err != nil || n != 1 {
-			t.Fatalf("backdate %s: %d %v", c.Name, n, err)
+	e.do("POST", "/connectors", map[string]any{"name": "Self-driven", "type": "external", "config": map[string]any{}}, &rt)
+
+	var list []struct {
+		Name      string `json:"name"`
+		IsDefault bool   `json:"is_default"`
+	}
+	e.do("GET", "/connectors", nil, &list)
+	var defaults []string
+	for _, c := range list {
+		if c.IsDefault {
+			defaults = append(defaults, c.Name)
 		}
 	}
-	backdate(old, base.Add(-time.Minute))
-	backdate(zeta, base)
-	backdate(alpha, base.Add(time.Minute))
-
-	// check asserts that the list marks only want, and that an item approved with no pick acts through it.
-	check := func(step string, want store.Connector) {
-		t.Helper()
-		var list []struct {
-			ID        uuid.UUID `json:"id"`
-			Name      string    `json:"name"`
-			IsDefault bool      `json:"is_default"`
-		}
-		e.do("GET", "/connectors?kind=action", nil, &list)
-		var names, defaults []string
-		for _, c := range list {
-			names = append(names, c.Name)
-			if c.IsDefault {
-				defaults = append(defaults, c.Name)
-			}
-		}
-		if strings.Join(names, ",") != "Alpha,Old,Zeta" || strings.Join(defaults, ",") != want.Name {
-			t.Fatalf("%s: listed %v, defaults %v, want %s", step, names, defaults, want.Name)
-		}
-		before := map[string]int{"Alpha": len(fakeAlpha.calls()), "Zeta": len(fakeZeta.calls()), "Old": len(fakeOld.calls())}
-		var d deliverable.Deliverable
-		e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": step, "payload": map[string]any{"content": "x"}, "submit": true}, &d)
-		if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
-			t.Fatalf("%s: approve: %d", step, code)
-		}
-		e.deliverer.Tick(ctx)
-		got, _ := e.ds.Get(ctx, d.ID)
-		after := map[string]int{"Alpha": len(fakeAlpha.calls()), "Zeta": len(fakeZeta.calls()), "Old": len(fakeOld.calls())}
-		for name, n := range after {
-			wantN := before[name]
-			if name == want.Name {
-				wantN++
-			}
-			if n != wantN {
-				t.Fatalf("%s: %s called %d times, want %d (status %s)", step, name, n-before[name], wantN-before[name], got.Status)
-			}
-		}
-		if got.Status != deliverable.StatusDone {
-			t.Fatalf("%s: %+v", step, got)
-		}
+	if len(list) != 3 || strings.Join(defaults, ",") != rt.Name {
+		t.Fatalf("listed %+v, defaults %v, want only %s", list, defaults, rt.Name)
 	}
 
-	// Zeta is older than Alpha though it sorts after it by name; the inactive Old is older still.
-	check("zeta older", zeta)
-
-	// Equal created_at: the lower id wins, in the list and in the worker alike.
-	backdate(alpha, base)
-	lower := zeta
-	if alpha.ID.String() < zeta.ID.String() {
-		lower = alpha
+	var d deliverable.Deliverable
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"}, "submit": true}, &d)
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
 	}
-	check("tie", lower)
+	e.deliverer.Tick(ctx)
+	got, _ := e.ds.Get(ctx, d.ID)
+	if got.Status != deliverable.StatusDone || len(got.ExternalIDs) != 0 {
+		t.Fatalf("not done: %+v", got)
+	}
+	if n := len(fakeAlpha.calls()) + len(fakeZeta.calls()); n != 0 {
+		t.Fatalf("an item with no action chosen ran %d action calls", n)
+	}
+	var audit []deliverable.AuditLog
+	e.do("GET", "/deliverables/"+d.ID.String()+"/audit", nil, &audit)
+	if last := audit[len(audit)-1]; last.Action != deliverable.ActionDone || last.Note != "approved; no action chosen, nothing to run" {
+		t.Fatalf("last audit: %+v", last)
+	}
 }
 
 func mustJSON(t *testing.T, v any) []byte {

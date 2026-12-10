@@ -15,7 +15,8 @@ import (
 )
 
 // listedConnector is a connector in GET /connectors. IsDefault marks the one used when nothing names
-// a connector of its kind: the row FirstActiveConnector returns.
+// a connector of its kind: the row FirstActiveConnector returns. Action connectors have none: an
+// item with no action chosen runs nothing.
 type listedConnector struct {
 	*store.Connector
 	IsDefault bool `json:"is_default"`
@@ -31,7 +32,7 @@ func (s *Server) listConnectors(w http.ResponseWriter, r *http.Request) {
 	out := make([]listedConnector, len(cs))
 	for i, c := range cs {
 		def, ok := defaults[c.Kind]
-		if !ok {
+		if !ok && c.Kind != connector.KindAction {
 			first, err := s.Store.FirstActiveConnector(r.Context(), c.Kind)
 			if err != nil && !errors.Is(err, domain.ErrNotFound) {
 				s.Fail(w, err)

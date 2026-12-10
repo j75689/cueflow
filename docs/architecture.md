@@ -266,7 +266,7 @@ Approval ends the review and starts exactly one action, run by the deliverables 
 | Kind | Action after approval |
 |---|---|
 | `post` | The content module's `Act`: publish through the publisher connector named on the item (or the org's first active one), to the accounts picked in the editor |
-| `document` (and any kind without its own `Act`) | The org's action connector (`mcp_action`, tool `deliver`), named on the item or the oldest active (first created) one; with no action connector the item is `DONE` as soon as it is approved: the review itself was the point |
+| `document` (and any kind without its own `Act`) | The org's action connector (`mcp_action`, tool `deliver`), named on the item; with no action chosen nothing runs and the item is `DONE` as soon as it is approved: the review itself was the point |
 
 ```mermaid
 sequenceDiagram

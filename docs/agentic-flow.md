@@ -112,7 +112,8 @@ At approval, the action is the first of these that exists:
 
 1. The reviewer's pick under **Action after approval** on the deliverable's page.
 2. The agent's choice (or its only connector).
-3. The oldest active (first created) action connector, as before. The page names it as **Default (…)**.
+3. Nothing: with no action chosen, nothing runs and the item is `DONE` at approval (audit: `approved; no action chosen,
+   nothing to run`). The page lists this as **None (do nothing)**; a reviewer can also pick it to clear a preset.
 
 The reviewer can always change it. While the agent's preset is untouched, the page says "Preset by the agent; change it
 before approving." This does not let an agent act on its own: the item still waits in `PENDING_REVIEW`, and the agent

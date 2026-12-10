@@ -115,7 +115,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 	// --- create, edit, approve, act ---
 	var d deliverable.Deliverable
 	if code := e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Launch plan",
-		"payload": map[string]any{"content": "# Plan\n\nShip it."}, "submit": true}, &d); code != 201 || d.Status != deliverable.StatusPendingReview {
+		"payload": map[string]any{"content": "# Plan\n\nShip it."}, "action_connector_id": action.ID, "submit": true}, &d); code != 201 || d.Status != deliverable.StatusPendingReview {
 		t.Fatalf("create: %d %+v", code, d)
 	}
 	if code := e.do("PATCH", "/deliverables/"+d.ID.String(), map[string]any{"version": d.Version - 1, "title": "x"}, nil); code != 409 {
@@ -157,7 +157,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 
 	// --- failure, then a manual retry ---
 	var f deliverable.Deliverable
-	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Retro", "payload": map[string]any{"content": "notes"}, "submit": true}, &f)
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Retro", "payload": map[string]any{"content": "notes"}, "action_connector_id": action.ID, "submit": true}, &f)
 	fake.fail.Store(true)
 	e.do("POST", "/deliverables/"+f.ID.String()+"/approve", nil, nil)
 	e.deliverer.Tick(ctx)
@@ -175,7 +175,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 		t.Fatalf("retry did not finish: %+v", f)
 	}
 
-	// --- without an action connector, approval is the end: DONE with nothing run ---
+	// --- with no action chosen, approval is the end: DONE with nothing run ---
 	e.do("PATCH", "/connectors/"+action.ID.String(), map[string]any{"is_active": false}, nil)
 	var n deliverable.Deliverable
 	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "fyi"}, "submit": true}, &n)
@@ -184,7 +184,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 	e.deliverer.Tick(ctx)
 	e.do("GET", "/deliverables/"+n.ID.String(), nil, &n)
 	if n.Status != deliverable.StatusDone || len(n.ExternalIDs) != 0 || len(fake.calls()) != before {
-		t.Fatalf("approval without an action connector: %+v (calls %d -> %d)", n, before, len(fake.calls()))
+		t.Fatalf("approval with no action chosen: %+v (calls %d -> %d)", n, before, len(fake.calls()))
 	}
 
 	// --- the guard: an action connector refuses a call that carries no grant ---
