@@ -157,13 +157,20 @@ func (s *Store) UpdateConnector(ctx context.Context, id uuid.UUID, patch store.C
 	return out, err
 }
 
+// DeleteConnector removes a connector. It refuses (ErrConnectorInUse) while a deliverable that is not
+// done or rejected (a FAILED one can be retried) chose it as its action: the foreign key would clear
+// that choice, and the item would then run nothing.
 func (s *Store) DeleteConnector(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM connectors WHERE id=$1", id)
+	tag, err := s.pool.Exec(ctx, `DELETE FROM connectors WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM deliverables
+		WHERE action_connector_id=$1 AND status NOT IN ('DONE','REJECTED'))`, id)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return domain.ErrNotFound
+		if _, err := s.GetConnector(ctx, id); err != nil {
+			return err
+		}
+		return store.ErrConnectorInUse
 	}
 	return nil
 }

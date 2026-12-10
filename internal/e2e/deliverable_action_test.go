@@ -300,6 +300,62 @@ func TestDefaultActionConnector(t *testing.T) {
 	}
 }
 
+// An action connector a deliverable chose can't be deleted until the item is done or rejected (a
+// FAILED one counts: it can be retried), so the choice is never cleared to "nothing to run". Deactivated
+// instead, the item fails naming it; it never falls back to another connector.
+func TestPickedActionGone(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	fake, spare := &actionServer{}, &actionServer{}
+	var pick, other store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Spare", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": spare.start(t).URL}}, &other)
+	e.do("POST", "/connectors", map[string]any{"name": "Pick", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": fake.start(t).URL}}, &pick)
+	var d deliverable.Deliverable
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"},
+		"action_connector_id": pick.ID, "submit": true}, &d)
+
+	refused := func(step string) {
+		t.Helper()
+		var res struct {
+			Error struct{ Code string } `json:"error"`
+		}
+		if code := e.do("DELETE", "/connectors/"+pick.ID.String(), nil, &res); code != 409 || res.Error.Code != "in_use" {
+			t.Fatalf("%s: delete: %d %+v", step, code, res)
+		}
+		got, _ := e.ds.Get(ctx, d.ID)
+		if got.ActionConnectorID == nil || *got.ActionConnectorID != pick.ID {
+			t.Fatalf("%s: pick cleared: %+v", step, got)
+		}
+	}
+	refused("pending review")
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	refused("approved")
+
+	e.do("PATCH", "/connectors/"+pick.ID.String(), map[string]any{"is_active": false}, nil)
+	e.deliverer.Tick(ctx)
+	got, _ := e.ds.Get(ctx, d.ID)
+	if got.Status != deliverable.StatusFailed || !strings.Contains(got.ErrorMessage, `"Pick"`) || len(fake.calls())+len(spare.calls()) != 0 {
+		t.Fatalf("deactivated pick: %+v, calls %d/%d", got, len(fake.calls()), len(spare.calls()))
+	}
+	refused("failed")
+
+	e.do("PATCH", "/connectors/"+pick.ID.String(), map[string]any{"is_active": true}, nil)
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/retry", nil, nil); code != 200 {
+		t.Fatalf("retry: %d", code)
+	}
+	e.deliverer.Tick(ctx)
+	if got, _ := e.ds.Get(ctx, d.ID); got.Status != deliverable.StatusDone || len(fake.calls()) != 1 || len(spare.calls()) != 0 {
+		t.Fatalf("retry: %+v, calls %d/%d", got, len(fake.calls()), len(spare.calls()))
+	}
+	if code := e.do("DELETE", "/connectors/"+pick.ID.String(), nil, nil); code != 204 {
+		t.Fatalf("delete once done: %d", code)
+	}
+}
+
 func mustJSON(t *testing.T, v any) []byte {
 	b, err := json.Marshal(v)
 	if err != nil {

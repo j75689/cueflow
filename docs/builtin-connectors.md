@@ -84,7 +84,9 @@ connectors with the same name; an update that does not send `action_connector_id
 action connector: nothing runs and it is `DONE` at approval. This also applies to items already waiting in
 `PENDING_REVIEW` (no migration). If you relied on the fallback, those deliverables stop being delivered: pick an action
 on the deliverable's page before approving, or link the connector to the agent under **Action connectors** (an agent
-with exactly one usable connector presets it).
+with exactly one usable connector presets it). Deleting an action connector that a deliverable not yet `DONE` or
+`REJECTED` chose now returns `409 in_use` (deleting it would clear the choice, and the item would run nothing):
+deactivate it instead, and approving or retrying such an item fails naming the connector.
 
 ## Web search
 

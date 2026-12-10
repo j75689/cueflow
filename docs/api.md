@@ -155,7 +155,7 @@ stores it as the item's `action_connector_id`. Nothing they can call acts on an 
 | POST | `/connectors` | `{name,type,is_active?,config:{...all fields incl. secrets}}` | server splits secret fields and encrypts them (AES-256-GCM) |
 | GET | `/connectors/{id}` | | |
 | PATCH | `/connectors/{id}` | `{name?,is_active?,config?}` | secret keys omitted or `""` keep their stored value; send `null` to clear |
-| DELETE | `/connectors/{id}` | | |
+| DELETE | `/connectors/{id}` | | → `204`. `409 in_use` while a deliverable that is not `DONE` or `REJECTED` chose it as its action (deactivate it instead); `404` when unknown |
 | POST | `/connectors/{id}/test` | | → `{"ok":true,"message":"Connected, 4 tools","details":{...}}` |
 | GET | `/connectors/{id}/tools` | | MCP-backed connectors only → `[{"name","description","agent_allowed":false,"reason":"publishing tool"}]` |
 | GET | `/connectors/{id}/tool-permissions` | | MCP tool servers only → `{"tools":[{"name","description","input_schema","read_only","destructive","risky","default","permission"}]}` (`permission` is the stored value or the default) |
