@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/j75689/cueflow/internal/deliverable"
 	"github.com/j75689/cueflow/internal/llm"
@@ -264,6 +265,12 @@ func TestDefaultActionConnector(t *testing.T) {
 	e.do("POST", "/connectors", map[string]any{"name": "Zeta", "type": "mcp_action",
 		"config": map[string]any{"endpoint_url": fakeZeta.start(t).URL}}, &zeta)
 	e.do("POST", "/connectors", map[string]any{"name": "Self-driven", "type": "external", "config": map[string]any{}}, &rt)
+	// Another runtime connector, newer though it sorts first by name: the oldest active one stays the default.
+	var newer store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Another", "type": "external", "config": map[string]any{}}, &newer)
+	if n, err := e.db.Update(ctx, "connectors", map[string]any{"created_at": time.Now().Add(-time.Hour).UTC()}, map[string]any{"id": rt.ID}); err != nil || n != 1 {
+		t.Fatalf("backdate: %d %v", n, err)
+	}
 
 	var list []struct {
 		Name      string `json:"name"`
@@ -276,7 +283,7 @@ func TestDefaultActionConnector(t *testing.T) {
 			defaults = append(defaults, c.Name)
 		}
 	}
-	if len(list) != 3 || strings.Join(defaults, ",") != rt.Name {
+	if len(list) != 4 || strings.Join(defaults, ",") != rt.Name {
 		t.Fatalf("listed %+v, defaults %v, want only %s", list, defaults, rt.Name)
 	}
 
