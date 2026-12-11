@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -360,6 +361,58 @@ func TestPickedActionGone(t *testing.T) {
 	}
 	if code := e.do("DELETE", "/connectors/"+pick.ID.String(), nil, nil); code != 204 {
 		t.Fatalf("delete once done: %d", code)
+	}
+}
+
+// On PostgreSQL, deleting a connector while an approve that chooses it has not committed yet waits for
+// it and is then refused: it must not go through and clear the pick, which would leave the item done
+// with nothing run.
+func TestPickedActionDeleteRacesApprove(t *testing.T) {
+	e := setup(t)
+	pool := pgOnly(t, e)
+	ctx := context.Background()
+	fake := &actionServer{}
+	var pick store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Pick", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": fake.start(t).URL}}, &pick)
+	var d deliverable.Deliverable
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"},
+		"submit": true}, &d)
+
+	// What approving with action_connector_id writes, not committed yet.
+	approve, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer approve.Rollback(ctx)
+	if _, err := approve.Exec(ctx, `UPDATE deliverables SET status='APPROVED', action_connector_id=$1 WHERE id=$2`,
+		pick.ID, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.store.DeleteConnector(ctx, pick.ID) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the delete did not wait for the approve")
+		}
+	}
+	if err := approve.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; !errors.Is(err, store.ErrConnectorInUse) {
+		t.Fatalf("delete during approve: %v, want ErrConnectorInUse", err)
+	}
+	e.deliverer.Tick(ctx)
+	if got, _ := e.ds.Get(ctx, d.ID); got.Status != deliverable.StatusDone || got.ActionConnectorID == nil || len(fake.calls()) != 1 {
+		t.Fatalf("after approve: %+v, calls %d", got, len(fake.calls()))
 	}
 }
 
