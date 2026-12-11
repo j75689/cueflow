@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.1](https://github.com/j75689/cueflow/compare/v1.10.0...v1.10.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **deliverable:** run no action when none is chosen ([#168](https://github.com/j75689/cueflow/issues/168)) ([fad9cff](https://github.com/j75689/cueflow/commit/fad9cffdaf8a5b5924a4f4b5911d2c0acc6e9f33))
+
 ## [1.10.0](https://github.com/j75689/cueflow/compare/v1.9.0...v1.10.0) (2026-12-09)
 
 
