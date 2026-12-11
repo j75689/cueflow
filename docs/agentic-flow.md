@@ -85,8 +85,8 @@ The default names and instructions are in English; the language agents write in 
 
 ### Choosing where a deliverable goes
 
-When a human approves a deliverable, the worker hands it to an action connector (`mcp_action`). With more than one
-action connector, an agent can say which one. Under **Agents**, the agent editor has an **Action connectors**
+When a human approves a deliverable that has an action connector (`mcp_action`) chosen, the worker hands it to that
+connector; with none chosen nothing runs. With more than one action connector, an agent can say which one. Under **Agents**, the agent editor has an **Action connectors**
 multi-select after **MCP tool servers**: the action connectors this agent's deliverables may be handed to. Over the API
 it is `action_connector_ids` on the agent, always a list (`[]` when empty).
 

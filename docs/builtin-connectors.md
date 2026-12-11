@@ -80,13 +80,13 @@ Give each action connector a distinct name (two linked to the same agent must di
 agents. Existing agents get an empty list. Saving an agent returns `400` for an id that is not an action connector, a repeated id, or two linked
 connectors with the same name; an update that does not send `action_connector_ids` does not re-check them.
 
-**Upgrading.** An approved deliverable with no action chosen no longer falls back to the oldest active (first created)
+**Upgrading (no default action).** An approved deliverable with no action chosen no longer falls back to the oldest active (first created)
 action connector: nothing runs and it is `DONE` at approval. This also applies to items already waiting in
 `PENDING_REVIEW` (no migration). If you relied on the fallback, those deliverables stop being delivered: pick an action
 on the deliverable's page before approving, or link the connector to the agent under **Action connectors** (an agent
 with exactly one usable connector presets it). Deleting an action connector that a deliverable not yet `DONE` or
 `REJECTED` chose now returns `409 in_use` (deleting it would clear the choice, and the item would run nothing):
-deactivate it instead, and approving or retrying such an item fails naming the connector.
+deactivate it instead; approving or retrying such an item then ends `FAILED` with `connector "<name>" is disabled`.
 
 ## Web search
 
