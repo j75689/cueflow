@@ -3,11 +3,10 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/google/uuid"
 
 	"github.com/j75689/cueflow/internal/deliverable"
 	"github.com/j75689/cueflow/internal/llm"
@@ -254,82 +253,167 @@ func TestAgentUpdateKeepsStaleActions(t *testing.T) {
 	}
 }
 
-// GET /connectors marks as default the action connector an item with no pick goes to: the oldest
-// active one, not the first by name; on equal created_at the lower id; an inactive one never.
+// An item approved with no action chosen runs nothing, even with active action connectors: it is
+// DONE with no call made, and GET /connectors marks no action connector as default. Other kinds
+// keep their default.
 func TestDefaultActionConnector(t *testing.T) {
 	e := setup(t)
 	ctx := context.Background()
-	fakeAlpha, fakeZeta, fakeOld := &actionServer{}, &actionServer{}, &actionServer{}
-	var alpha, zeta, old store.Connector
+	fakeAlpha, fakeZeta := &actionServer{}, &actionServer{}
+	var alpha, zeta, rt store.Connector
 	e.do("POST", "/connectors", map[string]any{"name": "Alpha", "type": "mcp_action",
 		"config": map[string]any{"endpoint_url": fakeAlpha.start(t).URL}}, &alpha)
 	e.do("POST", "/connectors", map[string]any{"name": "Zeta", "type": "mcp_action",
 		"config": map[string]any{"endpoint_url": fakeZeta.start(t).URL}}, &zeta)
-	e.do("POST", "/connectors", map[string]any{"name": "Old", "type": "mcp_action", "is_active": false,
-		"config": map[string]any{"endpoint_url": fakeOld.start(t).URL}}, &old)
-	base := time.Now().Add(-time.Hour).UTC().Truncate(time.Second)
-	backdate := func(c store.Connector, at time.Time) {
-		t.Helper()
-		if n, err := e.db.Update(ctx, "connectors", map[string]any{"created_at": at}, map[string]any{"id": c.ID}); err != nil || n != 1 {
-			t.Fatalf("backdate %s: %d %v", c.Name, n, err)
+	e.do("POST", "/connectors", map[string]any{"name": "Self-driven", "type": "external", "config": map[string]any{}}, &rt)
+	// Another runtime connector, newer though it sorts first by name: the oldest active one stays the default.
+	var newer store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Another", "type": "external", "config": map[string]any{}}, &newer)
+	if n, err := e.db.Update(ctx, "connectors", map[string]any{"created_at": time.Now().Add(-time.Hour).UTC()}, map[string]any{"id": rt.ID}); err != nil || n != 1 {
+		t.Fatalf("backdate: %d %v", n, err)
+	}
+
+	var list []struct {
+		Name      string `json:"name"`
+		IsDefault bool   `json:"is_default"`
+	}
+	e.do("GET", "/connectors", nil, &list)
+	var defaults []string
+	for _, c := range list {
+		if c.IsDefault {
+			defaults = append(defaults, c.Name)
 		}
 	}
-	backdate(old, base.Add(-time.Minute))
-	backdate(zeta, base)
-	backdate(alpha, base.Add(time.Minute))
+	if len(list) != 4 || strings.Join(defaults, ",") != rt.Name {
+		t.Fatalf("listed %+v, defaults %v, want only %s", list, defaults, rt.Name)
+	}
 
-	// check asserts that the list marks only want, and that an item approved with no pick acts through it.
-	check := func(step string, want store.Connector) {
+	var d deliverable.Deliverable
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"}, "submit": true}, &d)
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
+	}
+	e.deliverer.Tick(ctx)
+	got, _ := e.ds.Get(ctx, d.ID)
+	if got.Status != deliverable.StatusDone || len(got.ExternalIDs) != 0 {
+		t.Fatalf("not done: %+v", got)
+	}
+	if n := len(fakeAlpha.calls()) + len(fakeZeta.calls()); n != 0 {
+		t.Fatalf("an item with no action chosen ran %d action calls", n)
+	}
+	var audit []deliverable.AuditLog
+	e.do("GET", "/deliverables/"+d.ID.String()+"/audit", nil, &audit)
+	if last := audit[len(audit)-1]; last.Action != deliverable.ActionDone || last.Note != "approved; no action chosen, nothing to run" {
+		t.Fatalf("last audit: %+v", last)
+	}
+}
+
+// An action connector a deliverable chose can't be deleted until the item is done or rejected (a
+// FAILED one counts: it can be retried), so the choice is never cleared to "nothing to run". Deactivated
+// instead, the item fails naming it; it never falls back to another connector.
+func TestPickedActionGone(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	fake, spare := &actionServer{}, &actionServer{}
+	var pick, other store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Spare", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": spare.start(t).URL}}, &other)
+	e.do("POST", "/connectors", map[string]any{"name": "Pick", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": fake.start(t).URL}}, &pick)
+	var d deliverable.Deliverable
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"},
+		"action_connector_id": pick.ID, "submit": true}, &d)
+
+	refused := func(step string) {
 		t.Helper()
-		var list []struct {
-			ID        uuid.UUID `json:"id"`
-			Name      string    `json:"name"`
-			IsDefault bool      `json:"is_default"`
+		var res struct {
+			Error struct{ Code string } `json:"error"`
 		}
-		e.do("GET", "/connectors?kind=action", nil, &list)
-		var names, defaults []string
-		for _, c := range list {
-			names = append(names, c.Name)
-			if c.IsDefault {
-				defaults = append(defaults, c.Name)
-			}
+		if code := e.do("DELETE", "/connectors/"+pick.ID.String(), nil, &res); code != 409 || res.Error.Code != "in_use" {
+			t.Fatalf("%s: delete: %d %+v", step, code, res)
 		}
-		if strings.Join(names, ",") != "Alpha,Old,Zeta" || strings.Join(defaults, ",") != want.Name {
-			t.Fatalf("%s: listed %v, defaults %v, want %s", step, names, defaults, want.Name)
-		}
-		before := map[string]int{"Alpha": len(fakeAlpha.calls()), "Zeta": len(fakeZeta.calls()), "Old": len(fakeOld.calls())}
-		var d deliverable.Deliverable
-		e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": step, "payload": map[string]any{"content": "x"}, "submit": true}, &d)
-		if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
-			t.Fatalf("%s: approve: %d", step, code)
-		}
-		e.deliverer.Tick(ctx)
 		got, _ := e.ds.Get(ctx, d.ID)
-		after := map[string]int{"Alpha": len(fakeAlpha.calls()), "Zeta": len(fakeZeta.calls()), "Old": len(fakeOld.calls())}
-		for name, n := range after {
-			wantN := before[name]
-			if name == want.Name {
-				wantN++
-			}
-			if n != wantN {
-				t.Fatalf("%s: %s called %d times, want %d (status %s)", step, name, n-before[name], wantN-before[name], got.Status)
-			}
-		}
-		if got.Status != deliverable.StatusDone {
-			t.Fatalf("%s: %+v", step, got)
+		if got.ActionConnectorID == nil || *got.ActionConnectorID != pick.ID {
+			t.Fatalf("%s: pick cleared: %+v", step, got)
 		}
 	}
-
-	// Zeta is older than Alpha though it sorts after it by name; the inactive Old is older still.
-	check("zeta older", zeta)
-
-	// Equal created_at: the lower id wins, in the list and in the worker alike.
-	backdate(alpha, base)
-	lower := zeta
-	if alpha.ID.String() < zeta.ID.String() {
-		lower = alpha
+	refused("pending review")
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
+		t.Fatalf("approve: %d", code)
 	}
-	check("tie", lower)
+	refused("approved")
+
+	e.do("PATCH", "/connectors/"+pick.ID.String(), map[string]any{"is_active": false}, nil)
+	e.deliverer.Tick(ctx)
+	got, _ := e.ds.Get(ctx, d.ID)
+	if got.Status != deliverable.StatusFailed || !strings.Contains(got.ErrorMessage, `"Pick"`) || len(fake.calls())+len(spare.calls()) != 0 {
+		t.Fatalf("deactivated pick: %+v, calls %d/%d", got, len(fake.calls()), len(spare.calls()))
+	}
+	refused("failed")
+
+	e.do("PATCH", "/connectors/"+pick.ID.String(), map[string]any{"is_active": true}, nil)
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/retry", nil, nil); code != 200 {
+		t.Fatalf("retry: %d", code)
+	}
+	e.deliverer.Tick(ctx)
+	if got, _ := e.ds.Get(ctx, d.ID); got.Status != deliverable.StatusDone || len(fake.calls()) != 1 || len(spare.calls()) != 0 {
+		t.Fatalf("retry: %+v, calls %d/%d", got, len(fake.calls()), len(spare.calls()))
+	}
+	if code := e.do("DELETE", "/connectors/"+pick.ID.String(), nil, nil); code != 204 {
+		t.Fatalf("delete once done: %d", code)
+	}
+}
+
+// On PostgreSQL, deleting a connector while an approve that chooses it has not committed yet waits for
+// it and is then refused: it must not go through and clear the pick, which would leave the item done
+// with nothing run.
+func TestPickedActionDeleteRacesApprove(t *testing.T) {
+	e := setup(t)
+	pool := pgOnly(t, e)
+	ctx := context.Background()
+	fake := &actionServer{}
+	var pick store.Connector
+	e.do("POST", "/connectors", map[string]any{"name": "Pick", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": fake.start(t).URL}}, &pick)
+	var d deliverable.Deliverable
+	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"},
+		"submit": true}, &d)
+
+	// What approving with action_connector_id writes, not committed yet.
+	approve, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer approve.Rollback(ctx)
+	if _, err := approve.Exec(ctx, `UPDATE deliverables SET status='APPROVED', action_connector_id=$1 WHERE id=$2`,
+		pick.ID, d.ID); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() { deleted <- e.store.DeleteConnector(ctx, pick.ID) }()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		var waiting int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock'`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+		if waiting > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the delete did not wait for the approve")
+		}
+	}
+	if err := approve.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-deleted; !errors.Is(err, store.ErrConnectorInUse) {
+		t.Fatalf("delete during approve: %v, want ErrConnectorInUse", err)
+	}
+	e.deliverer.Tick(ctx)
+	if got, _ := e.ds.Get(ctx, d.ID); got.Status != deliverable.StatusDone || got.ActionConnectorID == nil || len(fake.calls()) != 1 {
+		t.Fatalf("after approve: %+v, calls %d", got, len(fake.calls()))
+	}
 }
 
 func mustJSON(t *testing.T, v any) []byte {

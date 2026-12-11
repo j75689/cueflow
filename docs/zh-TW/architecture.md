@@ -254,7 +254,7 @@ stateDiagram-v2
 | Kind | 核准後的動作 |
 |---|---|
 | `post` | 內容模組的 `Act`：透過項目上指定的發布器 connector（沒指定就用 org 第一個啟用的）發到編輯器裡勾選的帳號 |
-| `document`（以及任何沒有自己 `Act` 的 kind） | org 的 action connector（`mcp_action`，工具 `deliver`），項目上指定的或最早建立且啟用中的；沒有 action connector 時，核准即 `DONE`：審核本身就是目的 |
+| `document`（以及任何沒有自己 `Act` 的 kind） | org 的 action connector（`mcp_action`，工具 `deliver`），項目上指定的；沒有選擇 action 時什麼都不執行，核准即 `DONE`：審核本身就是目的 |
 
 ```mermaid
 sequenceDiagram

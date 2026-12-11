@@ -268,6 +268,10 @@ type NewMedia struct {
 // ErrMediaInUse means a deliverable that is still going to be reviewed or acted on uses the media.
 var ErrMediaInUse = errors.New("media is used by a deliverable that is not finished")
 
+// ErrConnectorInUse means a deliverable that is still going to be reviewed or acted on chose the
+// connector as its action.
+var ErrConnectorInUse = errors.New("connector is the action of a deliverable that is not finished")
+
 // ErrBlobsLeftBehind is wrapped by DeleteTask and DeleteTaskFile when the rows are gone but some of
 // their bytes outside the database could not be deleted: the delete did happen, and those bytes are
 // orphaned.

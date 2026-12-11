@@ -106,7 +106,7 @@ has a `kind` (registered by modules; `document`, a Markdown text, is built in), 
 validates, and a review state machine:
 `DRAFT → PENDING_REVIEW → APPROVED | REJECTED → QUEUED → DONE | FAILED`, `FAILED → QUEUED` on retry. After
 approval the worker hands the item, under a grant, to an **action connector** (kind `action`, e.g. `mcp_action`):
-the item's `action_connector_id`, else the oldest active (first created) one. With no action connector configured an approved
+the item's `action_connector_id`. With no action chosen nothing runs: an approved
 item is `DONE` at once: the review itself was the point. Kinds built in: `document` (Markdown) and, from the
 content module, `post`: a social post (content, thread parts, hashtags, platforms, media, accounts, topic, link;
 validated with the platform rules) whose action is publishing through the publisher connector named in its
@@ -121,7 +121,7 @@ and `deliverable_transitions`; `/stats` adds `deliverables_by_status`; `GET /tas
 | GET | `/deliverables/{id}` | | |
 | PATCH | `/deliverables/{id}` | `{"version","title"?,"payload"?,"action_connector_id"?}` | Only `DRAFT` / `PENDING_REVIEW`; `409` on a stale version; the diff is audited |
 | DELETE | `/deliverables/{id}` | | `DRAFT` and `REJECTED` only |
-| POST | `/deliverables/{id}/submit` `/approve` `/reject` `/retry` | approve: `{"note"?,"action_connector_id"?}`, reject: `{"reason"?}` | Same rules as posts. Approve answers `400 invalid_argument` when the kind refuses the item as it stands (a `post` with no accounts for a publisher that needs them, or no publisher to use) |
+| POST | `/deliverables/{id}/submit` `/approve` `/reject` `/retry` | approve: `{"note"?,"action_connector_id"?}` (omit it to keep the item's own choice; none chosen means nothing runs), reject: `{"reason"?}` | Same rules as posts. Approve answers `400 invalid_argument` when the kind refuses the item as it stands (a `post` with no accounts for a publisher that needs them, or no publisher to use) |
 | POST | `/deliverables/bulk` | `{"action":"approve"\|"reject","ids":[id,...],"note"?,"reason"?}` | Up to 200 ids, each its own transition: `{"ok":[id],"failed":[{"id","code","message"}]}` with the single endpoints' codes (`invalid_transition`, `not_found`, `invalid_argument`); `200` even when every id failed. A database error stops the batch: that id is `internal`, the rest `not_attempted` |
 | GET | `/deliverables/{id}/audit` | | `[{action, actor, from_status, to_status, note, payload_diff, created_at}]` |
 
@@ -151,11 +151,11 @@ stores it as the item's `action_connector_id`. Nothing they can call acts on an 
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
-| GET | `/connectors?kind=source` | | → `[Connector]`, each with `is_default`: `true` on the oldest active (first created) connector of its kind, the one used when nothing names a connector (ties on `created_at` go to the lower `id`). Always present; the list order (`kind`, `name`) is unchanged |
+| GET | `/connectors?kind=source` | | → `[Connector]`, each with `is_default`: `true` on the oldest active (first created) connector of its kind, the one used when nothing names a connector (ties on `created_at` go to the lower `id`); always `false` for kind `action`, since an item with no action chosen runs nothing. Always present; the list order (`kind`, `name`) is unchanged |
 | POST | `/connectors` | `{name,type,is_active?,config:{...all fields incl. secrets}}` | server splits secret fields and encrypts them (AES-256-GCM) |
 | GET | `/connectors/{id}` | | |
 | PATCH | `/connectors/{id}` | `{name?,is_active?,config?}` | secret keys omitted or `""` keep their stored value; send `null` to clear |
-| DELETE | `/connectors/{id}` | | |
+| DELETE | `/connectors/{id}` | | → `204`. `409 in_use` while a deliverable that is not `DONE` or `REJECTED` chose it as its action (deactivate it instead); `404` when unknown |
 | POST | `/connectors/{id}/test` | | → `{"ok":true,"message":"Connected, 4 tools","details":{...}}` |
 | GET | `/connectors/{id}/tools` | | MCP-backed connectors only → `[{"name","description","agent_allowed":false,"reason":"publishing tool"}]` |
 | GET | `/connectors/{id}/tool-permissions` | | MCP tool servers only → `{"tools":[{"name","description","input_schema","read_only","destructive","risky","default","permission"}]}` (`permission` is the stored value or the default) |

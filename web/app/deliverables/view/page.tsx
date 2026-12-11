@@ -161,8 +161,6 @@ function ActionPicker({
   preset?: string | null;
 }) {
   const active = actions.filter((c) => c.is_active);
-  // The connector the worker uses when nothing is picked, as the server marks it.
-  const def = active.find((c) => c.is_default);
   // A preset the agent chose stays listed even if its connector was deactivated since.
   const chosen = actions.find((c) => c.id === value && !c.is_active);
   return (
@@ -173,7 +171,7 @@ function ActionPicker({
           ? "No action connector is configured: approving marks the item done with nothing run."
           : preset && value === preset
             ? "Preset by the agent; change it before approving."
-            : "Which action connector runs once this is approved (default: the oldest active one)."
+            : "Which action connector runs after approval; None runs nothing."
       }
     >
       <Select
@@ -182,7 +180,7 @@ function ActionPicker({
         disabled={readOnly || (active.length === 0 && !chosen)}
         onChange={(e) => onChange(e.target.value || null)}
       >
-        <option value="">{active.length ? (def ? `Default (${def.name})` : "Default") : "None"}</option>
+        <option value="">None (do nothing)</option>
         {active.map((c) => (
           <option key={c.id} value={c.id}>
             {c.name}
@@ -658,7 +656,7 @@ function DeliverableView() {
             {external.length > 0 ? (
               <span className="ml-2 font-mono text-xs">{external.map(([k, v]) => `${k}: ${v}`).join(" · ")}</span>
             ) : (
-              <span className="ml-2 text-xs">(approved; no action connector was configured)</span>
+              <span className="ml-2 text-xs">(approved; no action was run)</span>
             )}
           </div>
         )}

@@ -157,15 +157,26 @@ func (s *Store) UpdateConnector(ctx context.Context, id uuid.UUID, patch store.C
 	return out, err
 }
 
+// DeleteConnector removes a connector. It refuses (ErrConnectorInUse) while a deliverable that is not
+// done or rejected (a FAILED one can be retried) chose it as its action: the foreign key would clear
+// that choice, and the item would then run nothing. Locking the row first waits for a write still
+// choosing it (its foreign key check holds a lock on the row), so the check below sees that choice; a
+// write that comes later fails its foreign key check instead.
 func (s *Store) DeleteConnector(ctx context.Context, id uuid.UUID) error {
-	tag, err := s.pool.Exec(ctx, "DELETE FROM connectors WHERE id=$1", id)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() == 0 {
-		return domain.ErrNotFound
-	}
-	return nil
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, "SELECT 1 FROM connectors WHERE id=$1 FOR UPDATE", id).Scan(new(int)); err != nil {
+			return NotFound(err)
+		}
+		tag, err := tx.Exec(ctx, `DELETE FROM connectors WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM deliverables
+			WHERE action_connector_id=$1 AND status NOT IN ('DONE','REJECTED'))`, id)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return store.ErrConnectorInUse
+		}
+		return nil
+	})
 }
 
 // ConnectorSettings returns the merged, decrypted settings used to build an instance.

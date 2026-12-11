@@ -390,6 +390,8 @@ func ErrorStatus(err error) (status int, code, msg string) {
 		return http.StatusForbidden, "forbidden", err.Error()
 	case errors.Is(err, store.ErrMediaInUse):
 		return http.StatusConflict, "in_use", "a deliverable that is not yet done or rejected still uses this media; remove it from the deliverable first"
+	case errors.Is(err, store.ErrConnectorInUse):
+		return http.StatusConflict, "in_use", "a deliverable that is not yet done or rejected chose this action connector; deactivate the connector instead"
 	case errors.Is(err, domain.ErrVersionConflict):
 		return http.StatusConflict, "version_conflict", "it was changed by someone else; reload and try again"
 	case errors.As(err, &te):

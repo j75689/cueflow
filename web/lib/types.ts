@@ -281,7 +281,8 @@ export interface Connector {
   last_checked_at: string | null;
   created_at: string;
   updated_at: string;
-  /** Set by GET /connectors: the oldest active connector of its kind, used when nothing names one. */
+  /** Set by GET /connectors: the oldest active connector of its kind, used when nothing names one.
+   * Never set for action connectors: an item with no action chosen runs nothing. */
   is_default?: boolean;
 }
 
