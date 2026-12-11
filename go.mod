@@ -1,6 +1,6 @@
 module github.com/j75689/cueflow
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cloud.google.com/go/compute/metadata v0.10.0
@@ -19,7 +19,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.9.0
 	github.com/robfig/cron/v3 v3.0.1
 	github.com/wneessen/go-mail v0.8.2
-	golang.org/x/net v0.63.0
+	golang.org/x/net v0.64.0
 	golang.org/x/oauth2 v0.38.0
 	google.golang.org/api v0.317.0
 	modernc.org/sqlite v1.64.0
@@ -99,7 +99,7 @@ require (
 	go.opentelemetry.io/otel/sdk/metric v1.47.0 // indirect
 	go.opentelemetry.io/otel/trace v1.47.0 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
-	golang.org/x/crypto v0.59.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
