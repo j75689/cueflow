@@ -261,3 +261,58 @@ func TestReadURLSavesWholePage(t *testing.T) {
 		t.Fatalf("the run should have finished: %s", got.Status)
 	}
 }
+
+// read_url's result too big to save as a task file (over store.MaxTaskFileBytes once JSON-escaped) stays inline,
+// clipped to maxToolResult with a note saying how much was shown (cueflow#174).
+func TestReadURLTooBigToSaveIsClippedInline(t *testing.T) {
+	e, team := crewSetup(t)
+	ctx := context.Background()
+	// Exactly the 2 MB download limit, so the page is not flagged truncated; every "<" is escaped to six bytes in the JSON.
+	text := strings.Repeat("<", 2<<20)
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(text))
+	}))
+	defer page.Close()
+	// The test page is on loopback, which the setup's crew refuses; this one is allowed to read it.
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	c := crew.New(e.store, hub.New(e.store, logger, config.DefaultConnectorHTTPTimeout), events.NewBroker(), logger, true)
+
+	setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+		res := toolResults(req)
+		switch len(res) {
+		case 0:
+			return calls("read_url", map[string]any{"url": page.URL})
+		case 1:
+			got := res[0].Content
+			if res[0].IsError || strings.Contains(got, "saved as the file") {
+				t.Errorf("the result should come back inline: error=%v %.300s", res[0].IsError, got)
+			}
+			if !strings.Contains(got, "(truncated: showed the first 32000 of ") {
+				t.Errorf("the clip should say how much was shown: %.300s", got)
+			}
+			if n := len([]rune(got)); n <= 32000 || n >= 32200 {
+				t.Errorf("want 32000 characters plus the note, got %d", n)
+			}
+			return calls("complete_task", map[string]any{"summary": "ok"})
+		}
+		t.Errorf("unexpected turn with %d results", len(res))
+		return calls("complete_task", map[string]any{"summary": "?"})
+	})
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Read a huge page", "assignee_agent_id": team["researcher"].ID}, &task)
+	c.RunPending(ctx, 1)
+
+	files, _, err := e.store.ListTaskFiles(ctx, task.ID, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		if f.Name == "results/read_url-1.txt" {
+			t.Fatalf("the result should not have been saved as a file: %+v", f)
+		}
+	}
+	if got, _ := e.store.GetTask(ctx, task.ID); got.Status != store.TaskReview {
+		t.Fatalf("the run should have finished: %s", got.Status)
+	}
+}
