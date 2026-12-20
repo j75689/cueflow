@@ -22,7 +22,6 @@ import (
 type Fetcher struct {
 	client   *http.Client
 	maxBytes int64
-	maxChars int
 }
 
 var ErrBlockedAddress = errors.New("address not allowed (private or local network)")
@@ -64,7 +63,6 @@ func NewFetcher(allowPrivate bool) *Fetcher {
 			},
 		},
 		maxBytes: 2 << 20,
-		maxChars: 8000,
 	}
 }
 
@@ -82,10 +80,14 @@ func blockedIP(ip net.IP) bool {
 
 var titleRe = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
+// Page is the whole text of a page: a long one is saved as a task file by the caller (saveLargeResult).
+// Truncated, set when the page was larger than the download limit, comes before Text so it is in the
+// start the model sees.
 type Page struct {
-	URL   string `json:"url"`
-	Title string `json:"title"`
-	Text  string `json:"text"`
+	URL       string `json:"url"`
+	Title     string `json:"title"`
+	Truncated string `json:"truncated,omitempty"`
+	Text      string `json:"text"`
 }
 
 func (f *Fetcher) Fetch(ctx context.Context, raw string) (*Page, error) {
@@ -114,11 +116,15 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (*Page, error) {
 	if ct != "" && !strings.Contains(ct, "text/") && !strings.Contains(ct, "json") && !strings.Contains(ct, "xml") {
 		return nil, fmt.Errorf("unsupported content type %q", ct)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, f.maxBytes+1))
 	if err != nil {
 		return nil, err
 	}
 	page := &Page{URL: resp.Request.URL.String()}
+	if int64(len(body)) > f.maxBytes {
+		body = body[:f.maxBytes]
+		page.Truncated = fmt.Sprintf("the page is larger than %s; only its first %s were read", humanBytes(f.maxBytes), humanBytes(f.maxBytes))
+	}
 	html := string(body)
 	if m := titleRe.FindStringSubmatch(html); m != nil {
 		page.Title = strings.TrimSpace(rss.StripHTML(m[1]))
@@ -126,9 +132,6 @@ func (f *Fetcher) Fetch(ctx context.Context, raw string) (*Page, error) {
 	text := html
 	if strings.Contains(ct, "html") || strings.Contains(strings.ToLower(html[:min(len(html), 512)]), "<html") {
 		text = rss.StripHTML(html)
-	}
-	if r := []rune(text); len(r) > f.maxChars {
-		text = string(r[:f.maxChars]) + "…"
 	}
 	page.Text = text
 	return page, nil

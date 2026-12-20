@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +14,10 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/j75689/cueflow/internal/config"
 	"github.com/j75689/cueflow/internal/crew"
+	"github.com/j75689/cueflow/internal/events"
+	"github.com/j75689/cueflow/internal/hub"
 	"github.com/j75689/cueflow/internal/llm"
 	"github.com/j75689/cueflow/internal/store"
 )
@@ -203,5 +208,56 @@ func TestApprovedCallResultSavedAsFile(t *testing.T) {
 	}
 	if got, _ := e.store.GetTask(ctx, task.ID); got.Status != store.TaskReview {
 		t.Fatalf("the resumed run should have finished: %s", got.Status)
+	}
+}
+
+// read_url keeps the whole page: one longer than the threshold is saved in full (cueflow#174: it was
+// cut to 8,000 characters first), the stub gives its real length, and read_file reaches its last line.
+func TestReadURLSavesWholePage(t *testing.T) {
+	e, team := crewSetup(t)
+	ctx := context.Background()
+	text := strings.Repeat("第一條 條文內容。\n", 3500) + "最後一條 全文完"
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = w.Write([]byte(text))
+	}))
+	defer page.Close()
+	// The test page is on loopback, which the setup's crew refuses; this one is allowed to read it.
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	c := crew.New(e.store, hub.New(e.store, logger, config.DefaultConnectorHTTPTimeout), events.NewBroker(), logger, true)
+
+	want, _ := crew.JSONResult(crew.Page{URL: page.URL, Text: text})
+	setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+		res := toolResults(req)
+		switch len(res) {
+		case 0:
+			return calls("read_url", map[string]any{"url": page.URL})
+		case 1:
+			if stub := res[0].Content; !strings.Contains(stub, fmt.Sprintf("read_url returned %d characters, saved as the file results/read_url-1.txt", len([]rune(want)))) {
+				t.Errorf("stub: %.300s", stub)
+			}
+			return calls("read_file", map[string]any{"name": "results/read_url-1.txt", "offset": len([]rune(want)) - 30})
+		case 2:
+			if got := res[1].Content; res[1].IsError || !strings.Contains(got, `最後一條 全文完"}`) {
+				t.Errorf("the end of the page should be in the file: %.300s", got)
+			}
+			return calls("complete_task", map[string]any{"summary": "ok"})
+		}
+		t.Errorf("unexpected turn with %d results", len(res))
+		return calls("complete_task", map[string]any{"summary": "?"})
+	})
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Read a long page", "assignee_agent_id": team["researcher"].ID}, &task)
+	c.RunPending(ctx, 1)
+
+	_, data, err := e.store.ReadTaskFileRange(ctx, task.ID, task.ID, "results/read_url-1.txt", 0, store.MaxTaskFileBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(data), "\n\n"+want) {
+		t.Fatalf("the file should hold the whole page: %d bytes, ends %q", len(data), data[max(len(data)-60, 0):])
+	}
+	if got, _ := e.store.GetTask(ctx, task.ID); got.Status != store.TaskReview {
+		t.Fatalf("the run should have finished: %s", got.Status)
 	}
 }
