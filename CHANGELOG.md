@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.2](https://github.com/j75689/cueflow/compare/v1.10.1...v1.10.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **crew:** keep the whole page in read_url and flag download-limit cuts ([#175](https://github.com/j75689/cueflow/issues/175)) ([7871025](https://github.com/j75689/cueflow/commit/7871025343e9461a28194b5d4331ac968c6fc465))
+
 ## [1.10.1](https://github.com/j75689/cueflow/compare/v1.10.0...v1.10.1) (2026-12-11)
 
 
