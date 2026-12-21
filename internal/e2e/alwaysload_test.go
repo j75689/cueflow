@@ -107,18 +107,33 @@ func TestSelfDrivenToolsAlwaysLoad(t *testing.T) {
 // tools are gone from the run. The prompt, sent before, names them only under that caveat, and still
 // names exactly CueFlow's own tools the rebuilt server serves.
 func TestPromptCaveatsConnectorToolsAcrossInstances(t *testing.T) {
+	// The connected server answers the first tools/list (instance A, at run start) and fails after.
+	promptAcrossInstances(t, func(n int32) bool { return n > 1 })
+}
+
+// When a connected server fails at run start and answers when another instance rebuilds the run's
+// tool server, the rebuilt server serves tools the prompt could not name. The prompt names the
+// server and the prefix its tools are served under.
+func TestPromptCoversConnectorToolsFailingAtRunStart(t *testing.T) {
+	promptAcrossInstances(t, func(n int32) bool { return n == 1 })
+}
+
+// promptAcrossInstances runs an ACP agent whose run instance A owns and instance B serves, with a
+// connected server whose nth tools/list fails when fail(n), and checks the fake agent found the
+// prompt matches the tools B serves.
+func promptAcrossInstances(t *testing.T, fail func(n int32) bool) {
+	t.Helper()
 	e := setup(t)
 	ctx := context.Background()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	// The connected server answers the first tools/list (instance A, at run start) and fails after.
 	var created, lists atomic.Int32
 	notes, _ := url.Parse(notesServer(t, &created).URL)
 	proxy := httputil.NewSingleHostReverseProxy(notes)
 	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		r.Body = io.NopCloser(bytes.NewReader(body))
-		if bytes.Contains(body, []byte(`"tools/list"`)) && lists.Add(1) > 1 {
+		if bytes.Contains(body, []byte(`"tools/list"`)) && fail(lists.Add(1)) {
 			http.Error(w, "down", http.StatusServiceUnavailable)
 			return
 		}

@@ -524,7 +524,7 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 		memories, _ = c.store.Memories(ctx, a.ID, "", 30)
 	}
 	system := buildSystemPrompt(a, task, team, memories)
-	available := c.agentTools(ctx, a)
+	available, _ := c.agentTools(ctx, a)
 	byName := map[string]tool{}
 	llmTools := make([]llm.Tool, 0, len(available))
 	for _, t := range available {

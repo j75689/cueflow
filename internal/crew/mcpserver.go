@@ -36,8 +36,9 @@ type mcpRun struct {
 	// born is when this instance learned of the run (for pruning runs it does not own).
 	born time.Time
 	// tools and connectorTools are the names the server serves, CueFlow's own and a connected MCP
-	// server's, for the prompt (toolsNote).
-	tools, connectorTools []string
+	// server's, for the prompt (toolsNote); downServers are the connected servers that failed to list
+	// theirs (agentTools).
+	tools, connectorTools, downServers []string
 }
 
 type mcpRegistry struct {
@@ -93,7 +94,9 @@ func (c *Crew) newMCPRun(ctx context.Context, env *runEnv, token string) *mcpRun
 	srv := mcp.NewServer(&mcp.Implementation{Name: "cueflow", Version: version.Version}, &mcp.ServerOptions{Capabilities: mcpx.StatelessCapabilities()})
 	mcpx.KeepToolAnswers(srv)
 	byName := map[string]tool{}
-	for _, t := range c.agentTools(ctx, env.agent) {
+	tools, down := c.agentTools(ctx, env.agent)
+	run.downServers = down
+	for _, t := range tools {
 		t := t
 		byName[t.name] = t
 		mt := &mcp.Tool{Name: t.name, Description: t.description, InputSchema: t.schema}

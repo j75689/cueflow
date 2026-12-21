@@ -85,7 +85,8 @@ func TestToolForAgent(t *testing.T) {
 		Run: func(context.Context, *Run, json.RawMessage) (string, error) { return "ok", nil }})
 
 	find := func(a *store.Agent) tool {
-		for _, tl := range (&Crew{}).agentTools(context.Background(), a) {
+		tools, _ := (&Crew{}).agentTools(context.Background(), a)
+		for _, tl := range tools {
 			if tl.name == "pick_one" {
 				return tl
 			}

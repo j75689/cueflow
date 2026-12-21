@@ -31,11 +31,16 @@ Rules for this environment:
 
 // toolsNote names the tools run serves: a client that defers MCP tools (Claude Code) may not have
 // loaded them all, and should look one up before saying it is missing. A connected server's tools
-// may be gone on an instance that rebuilds the run's server while that server fails (lookupMCPRun).
+// may be gone on an instance that rebuilds the run's server while that server fails (lookupMCPRun),
+// and a server that failed here may answer there: the note names it and its tools' prefix.
 func toolsNote(run *mcpRun) string {
 	note := "Tools in this run: " + strings.Join(run.tools, ", ") + ". "
 	if len(run.connectorTools) > 0 {
 		note += "Tools from connected servers, unavailable if their server fails: " + strings.Join(run.connectorTools, ", ") + ". "
+	}
+	if len(run.downServers) > 0 {
+		note += "Connected servers that failed to list their tools at run start, whose tools may still be served under these name prefixes: " +
+			strings.Join(run.downServers, ", ") + "; to find them, search the prefix. "
 	}
 	return note + "Your client may not have loaded them all; if one is missing, search its exact name before saying so.\n\n"
 }

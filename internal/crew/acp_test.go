@@ -72,3 +72,19 @@ func TestPromptListsServedTools(t *testing.T) {
 		t.Fatalf("note lists %v, server serves %v", got, served)
 	}
 }
+
+// The note names a connected server that failed to list its tools, with its tools' prefix, and only then.
+func TestToolsNoteNamesDownServers(t *testing.T) {
+	run := &mcpRun{tools: []string{"web_search", "complete_task"}, connectorTools: []string{"docs__read"}}
+	if note := toolsNote(run); strings.Contains(note, "failed to list") {
+		t.Fatalf("no server is down, note %q", note)
+	}
+	run.downServers = []string{"Notes (notes__)", "Wiki (wiki__)"}
+	want := "Tools in this run: web_search, complete_task. " +
+		"Tools from connected servers, unavailable if their server fails: docs__read. " +
+		"Connected servers that failed to list their tools at run start, whose tools may still be served under these name prefixes: Notes (notes__), Wiki (wiki__); to find them, search the prefix. " +
+		"Your client may not have loaded them all; if one is missing, search its exact name before saying so.\n\n"
+	if got := toolsNote(run); got != want {
+		t.Fatalf("note\n%q\nwant\n%q", got, want)
+	}
+}

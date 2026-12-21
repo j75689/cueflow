@@ -42,9 +42,10 @@ func (c *Crew) builtinTools(ctx context.Context, a *store.Agent) []tool {
 }
 
 // agentTools is everything an agent may call this run: built-in tools for its capabilities plus
-// the tools of its MCP servers that are not denied.
-func (c *Crew) agentTools(ctx context.Context, a *store.Agent) []tool {
-	out := c.builtinTools(ctx, a)
+// the tools of its MCP servers that are not denied. down names each MCP server whose tools could
+// not be listed, with the prefix its tools' names start with: "Notes (notes__)".
+func (c *Crew) agentTools(ctx context.Context, a *store.Agent) (out []tool, down []string) {
+	out = c.builtinTools(ctx, a)
 	used := map[string]bool{}
 	for _, t := range toolCatalog() {
 		used[t.name] = true
@@ -54,17 +55,18 @@ func (c *Crew) agentTools(ctx context.Context, a *store.Agent) []tool {
 		if err != nil || !conn.IsActive || conn.Kind != connector.KindTools {
 			continue
 		}
-		list, err := c.listExternal(ctx, id)
-		if err != nil {
-			c.logger.Warn("mcp tool server unavailable", "server", conn.Name, "err", err)
-			continue
-		}
 		prefix := strings.Trim(strings.ToLower(unsafeName.ReplaceAllString(conn.Name, "_")), "_")
 		if len(prefix) > 20 {
 			prefix = prefix[:20]
 		}
 		if prefix == "" {
 			prefix = "mcp"
+		}
+		list, err := c.listExternal(ctx, id)
+		if err != nil {
+			c.logger.Warn("mcp tool server unavailable", "server", conn.Name, "err", err)
+			down = append(down, conn.Name+" ("+prefix+"__)")
+			continue
 		}
 		for _, et := range list {
 			perm := conn.ToolPermissions[et.Name]
@@ -90,7 +92,7 @@ func (c *Crew) agentTools(ctx context.Context, a *store.Agent) []tool {
 				run: c.externalRun(conn.ID, conn.Name, et.Name, name, perm)})
 		}
 	}
-	return out
+	return out, down
 }
 
 func (c *Crew) listExternal(ctx context.Context, id uuid.UUID) ([]connector.ExternalTool, error) {
