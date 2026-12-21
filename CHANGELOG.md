@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.11.0](https://github.com/j75689/cueflow/compare/v1.10.2...v1.11.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deliverable:** POST /deliverables/{id}/approve requires "version" (400 invalid_argument without it, 409 version_conflict when stale), and POST /deliverables/bulk with action "approve" takes items:[{"id","version"}] instead of ids (ids are refused with 400). Bulk reject is unchanged.
+
+### Bug Fixes
+
+* **crew:** load cueflow tools up front for claude code ([#181](https://github.com/j75689/cueflow/issues/181)) ([415ce06](https://github.com/j75689/cueflow/commit/415ce0678b307763931972578c6b01f28df55304))
+* **deliverable:** require the reviewed version to approve ([#183](https://github.com/j75689/cueflow/issues/183)) ([9856ef6](https://github.com/j75689/cueflow/commit/9856ef69fc5a930772c7f0476ec417ad0f9bd12a))
+
 ## [1.10.2](https://github.com/j75689/cueflow/compare/v1.10.1...v1.10.2) (2026-12-20)
 
 
