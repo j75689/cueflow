@@ -30,10 +30,14 @@ Rules for this environment:
 `
 
 // toolsNote names the tools run serves: a client that defers MCP tools (Claude Code) may not have
-// loaded them all, and should look one up before saying it is missing.
+// loaded them all, and should look one up before saying it is missing. A connected server's tools
+// may be gone on an instance that rebuilds the run's server while that server fails (lookupMCPRun).
 func toolsNote(run *mcpRun) string {
-	return "Tools in this run: " + strings.Join(run.tools, ", ") +
-		". Your client may not have loaded them all; if one is missing, search its exact name before saying so.\n\n"
+	note := "Tools in this run: " + strings.Join(run.tools, ", ") + ". "
+	if len(run.connectorTools) > 0 {
+		note += "Tools from connected servers, unavailable if their server fails: " + strings.Join(run.connectorTools, ", ") + ". "
+	}
+	return note + "Your client may not have loaded them all; if one is missing, search its exact name before saying so.\n\n"
 }
 
 type runtimeOptions interface {

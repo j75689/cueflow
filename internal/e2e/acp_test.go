@@ -115,20 +115,33 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 	}
 	defer cs.Close()
-	// The prompt names exactly the tools the run's server serves (the server lists them by name).
+	// The prompt names exactly CueFlow's own tools the run's server serves (those that load up front),
+	// and every connected server's tool it serves under the caveat that such a tool may be unavailable.
 	if list, err := cs.ListTools(ctx, nil); err == nil {
-		var served []string
+		var own, connected []string
 		for _, tl := range list.Tools {
-			served = append(served, tl.Name)
+			if tl.Meta["anthropic/alwaysLoad"] == true {
+				own = append(own, tl.Name)
+			} else {
+				connected = append(connected, tl.Name)
+			}
 		}
-		_, rest, _ := strings.Cut(text, "Tools in this run: ")
-		listed, _, _ := strings.Cut(rest, ". ")
-		named := strings.Split(listed, ", ")
-		slices.Sort(named)
-		if slices.Equal(named, served) {
+		named := func(prefix string) []string {
+			_, rest, found := strings.Cut(text, prefix)
+			if !found {
+				return nil
+			}
+			listed, _, _ := strings.Cut(rest, ". ")
+			out := strings.Split(listed, ", ")
+			slices.Sort(out)
+			return out
+		}
+		ownNamed := named("Tools in this run: ")
+		connectedNamed := named("Tools from connected servers, unavailable if their server fails: ")
+		if slices.Equal(ownNamed, own) && !slices.ContainsFunc(connected, func(n string) bool { return !slices.Contains(connectedNamed, n) }) {
 			say("Prompt lists the served tools. ")
 		} else {
-			say(fmt.Sprintf("Prompt lists %v, the server serves %v. ", named, served))
+			say(fmt.Sprintf("Prompt lists %v and connected %v, the server serves %v and connected %v. ", ownNamed, connectedNamed, own, connected))
 		}
 	}
 	call := func(name string, args map[string]any) string {

@@ -1,13 +1,26 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/j75689/cueflow/internal/config"
+	"github.com/j75689/cueflow/internal/crew"
+	"github.com/j75689/cueflow/internal/events"
+	"github.com/j75689/cueflow/internal/hub"
 	"github.com/j75689/cueflow/internal/store"
 )
 
@@ -87,5 +100,69 @@ func TestSelfDrivenToolsAlwaysLoad(t *testing.T) {
 		if !has {
 			t.Errorf("%s does not load up front", name)
 		}
+	}
+}
+
+// When another instance rebuilds a run's tool server while a connected server fails, that server's
+// tools are gone from the run. The prompt, sent before, names them only under that caveat, and still
+// names exactly CueFlow's own tools the rebuilt server serves.
+func TestPromptCaveatsConnectorToolsAcrossInstances(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	// The connected server answers the first tools/list (instance A, at run start) and fails after.
+	var created, lists atomic.Int32
+	notes, _ := url.Parse(notesServer(t, &created).URL)
+	proxy := httputil.NewSingleHostReverseProxy(notes)
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`"tools/list"`)) && lists.Add(1) > 1 {
+			http.Error(w, "down", http.StatusServiceUnavailable)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	defer flaky.Close()
+
+	b := crew.New(e.store, hub.New(e.store, logger, config.DefaultConnectorHTTPTimeout), events.NewBroker(), logger, false)
+	mux := http.NewServeMux()
+	mux.Handle(crew.MCPPathPrefix, b.MCPHandler(0))
+	instanceB := httptest.NewServer(mux)
+	defer instanceB.Close()
+	e.crew.Queue = &fakeQueue{}
+	e.crew.MCPBaseURL = instanceB.URL
+
+	var conn, rt store.Connector
+	if code := e.do("POST", "/connectors", map[string]any{"name": "Notes", "type": "mcp_server",
+		"config": map[string]any{"endpoint_url": flaky.URL}}, &conn); code != 201 {
+		t.Fatalf("create connector: %d", code)
+	}
+	if code := e.do("POST", "/connectors", map[string]any{"name": "Fake agent", "type": "acp_agent", "config": map[string]any{
+		"preset": "custom", "command": os.Args[0], "env": map[string]any{"CUEFLOW_FAKE_ACP": "1"}, "timeout_minutes": 1,
+	}}, &rt); code != 201 {
+		t.Fatalf("create runtime connector: %d", code)
+	}
+	var agent store.Agent
+	if code := e.do("POST", "/agents", map[string]any{"name": "Remote writer", "slug": "remote-writer", "capabilities": []string{"post_deliverables"},
+		"runtime_connector_id": rt.ID, "tool_connector_ids": []string{conn.ID.String()}}, &agent); code != 201 {
+		t.Fatalf("create agent: %d", code)
+	}
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Write about ACP", "assignee_agent_id": agent.ID}, &task)
+	e.crew.RunPending(ctx, 3)
+
+	if lists.Load() < 2 {
+		t.Fatalf("instance B never listed the connected server's tools: %d tools/list", lists.Load())
+	}
+	var msgs []store.TaskMessage
+	e.do("GET", "/tasks/"+task.ID.String()+"/messages", nil, &msgs)
+	var thread []string
+	for _, m := range msgs {
+		thread = append(thread, m.Kind+":"+m.Content)
+	}
+	if joined := strings.Join(thread, "\n"); !strings.Contains(joined, "Prompt lists the served tools.") {
+		t.Fatalf("thread missing %q:\n%s", "Prompt lists the served tools.", joined)
 	}
 }

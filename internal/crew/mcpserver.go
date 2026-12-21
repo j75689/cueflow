@@ -35,8 +35,9 @@ type mcpRun struct {
 	once   sync.Once
 	// born is when this instance learned of the run (for pruning runs it does not own).
 	born time.Time
-	// tools are the names the server serves, for the prompt (toolsNote).
-	tools []string
+	// tools and connectorTools are the names the server serves, CueFlow's own and a connected MCP
+	// server's, for the prompt (toolsNote).
+	tools, connectorTools []string
 }
 
 type mcpRegistry struct {
@@ -95,9 +96,11 @@ func (c *Crew) newMCPRun(ctx context.Context, env *runEnv, token string) *mcpRun
 	for _, t := range c.agentTools(ctx, env.agent) {
 		t := t
 		byName[t.name] = t
-		run.tools = append(run.tools, t.name)
 		mt := &mcp.Tool{Name: t.name, Description: t.description, InputSchema: t.schema}
-		if !t.external {
+		if t.external {
+			run.connectorTools = append(run.connectorTools, t.name)
+		} else {
+			run.tools = append(run.tools, t.name)
 			mt.Meta = alwaysLoad
 		}
 		srv.AddTool(mt,
