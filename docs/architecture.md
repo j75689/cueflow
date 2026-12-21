@@ -277,8 +277,8 @@ sequenceDiagram
     participant P as publisher / action connector
     participant Z as MCP server
 
-    R->>API: POST /deliverables/{id}/approve
-    API->>DB: PENDING_REVIEW → APPROVED (+ audit)
+    R->>API: POST /deliverables/{id}/approve {version}
+    API->>DB: PENDING_REVIEW → APPROVED (+ audit), only if version is still the one reviewed (else 409)
     API->>W: Wake()
     W->>DB: APPROVED → QUEUED (+ audit)
     W->>DB: claim: lease_until = now+10m, attempts+1 (SKIP LOCKED)

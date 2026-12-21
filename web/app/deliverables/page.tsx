@@ -6,10 +6,13 @@ import { STATUS_LABEL, STATUS_STYLE, StatusBadge } from "@/components/badges";
 import { RejectDialog } from "@/components/post";
 import { useMeta, useServerEvent, useToast } from "@/components/providers";
 import { Button, Checkbox, EmptyState, ErrorBox, Icon, Input, Loading, PageHeader, Pill, Select, cx, tap } from "@/components/ui";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { fmtRelative, plural, shortId } from "@/lib/format";
 import { useAsync, useDebouncedCallback } from "@/lib/hooks";
 import type { Deliverable, DeliverableStatus } from "@/lib/types";
+
+// CHANGED is what a reviewer is told when an item was revised after they looked at it.
+const CHANGED = "changed since you looked at it; review it again";
 
 const STRIP: DeliverableStatus[] = ["PENDING_REVIEW", "APPROVED", "QUEUED", "DONE", "FAILED", "REJECTED", "DRAFT"];
 
@@ -79,7 +82,11 @@ export default function DeliverablesPage() {
       toast.success(msg);
       refresh();
     } catch (e) {
-      toast.error(e);
+      if (e instanceof ApiError && e.code === "version_conflict") {
+        toast.error(`This deliverable ${CHANGED}.`);
+        toggleSelect(id, false);
+        refresh();
+      } else toast.error(e);
     } finally {
       setBusy(null);
     }
@@ -104,16 +111,30 @@ export default function DeliverablesPage() {
     }
     setBulkBusy(verb);
     try {
-      const res = await api.bulkDeliverables({ action: verb, ids: chosen.map((d) => d.id), reason });
+      const res = await api.bulkDeliverables(
+        verb === "approve"
+          ? { action: verb, items: chosen.map((d) => ({ id: d.id, version: d.version })) }
+          : { action: verb, ids: chosen.map((d) => d.id), reason },
+      );
       const title = Object.fromEntries(chosen.map((d) => [d.id, d.title || shortId(d.id)]));
-      setSelected(new Set(res.failed.map((f) => f.id)));
-      if (res.ok.length) toast.success(`${verb === "approve" ? "Approved" : "Rejected"} ${plural(res.ok.length, "deliverable")}`);
-      if (res.failed.length) {
-        // A few are named; a long list is summarised, the kept selection shows which they are.
-        const shown = res.failed.slice(0, 3).map((f) => `${title[f.id] ?? shortId(f.id)}: ${f.message}`);
-        const more = res.failed.length - shown.length;
+      // A changed item is deselected: it needs another look, not another click.
+      const changed = res.failed.filter((f) => f.code === "version_conflict");
+      const others = res.failed.filter((f) => f.code !== "version_conflict");
+      setSelected(new Set(others.map((f) => f.id)));
+      if (changed.length)
         toast.error(
-          `Could not ${verb} ${plural(res.failed.length, "deliverable")} (still selected): ${shown.join("; ")}${more > 0 ? `; and ${more} more` : ""}`,
+          `${plural(changed.length, "deliverable")} ${CHANGED}: ${changed
+            .slice(0, 3)
+            .map((f) => title[f.id] ?? shortId(f.id))
+            .join("; ")}${changed.length > 3 ? `; and ${changed.length - 3} more` : ""}`,
+        );
+      if (res.ok.length) toast.success(`${verb === "approve" ? "Approved" : "Rejected"} ${plural(res.ok.length, "deliverable")}`);
+      if (others.length) {
+        // A few are named; a long list is summarised, the kept selection shows which they are.
+        const shown = others.slice(0, 3).map((f) => `${title[f.id] ?? shortId(f.id)}: ${f.message}`);
+        const more = others.length - shown.length;
+        toast.error(
+          `Could not ${verb} ${plural(others.length, "deliverable")} (still selected): ${shown.join("; ")}${more > 0 ? `; and ${more} more` : ""}`,
         );
       }
     } catch (e) {
@@ -140,7 +161,7 @@ export default function DeliverablesPage() {
             variant="success"
             loading={busy === d.id}
             disabled={!!bulkBusy}
-            onClick={() => run(d.id, () => api.approveDeliverable(d.id), "Approved")}
+            onClick={() => run(d.id, () => api.approveDeliverable(d.id, { version: d.version }), "Approved")}
           >
             <Icon name="check" className="h-3.5 w-3.5" /> Approve
           </Button>

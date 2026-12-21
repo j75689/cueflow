@@ -35,8 +35,10 @@ func TestDeliverableBulk(t *testing.T) {
 		} `json:"failed"`
 	}
 	// b appears twice, the second time upper-cased: one transition, no failure for the duplicate.
-	ids := []string{docs[0].ID.String(), docs[1].ID.String(), strings.ToUpper(docs[1].ID.String()), docs[2].ID.String(), uuid.NewString(), "not-a-uuid"}
-	if code := e.do("POST", "/deliverables/bulk", map[string]any{"action": "approve", "ids": ids, "note": "lgtm"}, &res); code != 200 {
+	items := []map[string]any{{"id": docs[0].ID, "version": docs[0].Version}, {"id": docs[1].ID, "version": docs[1].Version},
+		{"id": strings.ToUpper(docs[1].ID.String()), "version": docs[1].Version}, {"id": docs[2].ID, "version": docs[2].Version},
+		{"id": uuid.NewString(), "version": 1}, {"id": "not-a-uuid", "version": 1}}
+	if code := e.do("POST", "/deliverables/bulk", map[string]any{"action": "approve", "items": items, "note": "lgtm"}, &res); code != 200 {
 		t.Fatalf("bulk approve: %d", code)
 	}
 	if len(res.OK) != 2 || res.OK[0] != docs[0].ID || res.OK[1] != docs[1].ID {
@@ -77,9 +79,13 @@ func TestDeliverableBulk(t *testing.T) {
 	for name, body := range map[string]map[string]any{
 		"no action":   {"ids": []string{d.ID.String()}},
 		"bad action":  {"action": "submit", "ids": []string{d.ID.String()}},
-		"no ids":      {"action": "approve", "ids": []string{}},
-		"too many":    {"action": "approve", "ids": make([]string, 201)},
-		"ids missing": {"action": "approve"},
+		"no items":        {"action": "approve", "items": []map[string]any{}},
+		"too many":        {"action": "approve", "items": make([]map[string]any, 201)},
+		"items missing":   {"action": "approve"},
+		"approve ids":     {"action": "approve", "ids": []string{d.ID.String()}},
+		"no version":      {"action": "approve", "items": []map[string]any{{"id": d.ID}}},
+		"no reject ids":   {"action": "reject", "ids": []string{}},
+		"too many reject": {"action": "reject", "ids": make([]string, 201)},
 	} {
 		if code := e.do("POST", "/deliverables/bulk", body, nil); code != 400 {
 			t.Fatalf("%s: %d", name, code)

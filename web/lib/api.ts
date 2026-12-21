@@ -179,12 +179,17 @@ export const api = {
   ) => request<Deliverable>("PATCH", `/deliverables/${id}`, body),
   deleteDeliverable: (id: string) => request<void>("DELETE", `/deliverables/${id}`),
   submitDeliverable: (id: string) => request<Deliverable>("POST", `/deliverables/${id}/submit`),
-  approveDeliverable: (id: string, body: { note?: string; action_connector_id?: string | null } = {}) =>
+  // version is the one the reviewer saw; a newer one answers 409 version_conflict.
+  approveDeliverable: (id: string, body: { version: number; note?: string; action_connector_id?: string | null }) =>
     request<Deliverable>("POST", `/deliverables/${id}/approve`, body),
   rejectDeliverable: (id: string, reason: string) =>
     request<Deliverable>("POST", `/deliverables/${id}/reject`, { reason }),
   retryDeliverable: (id: string) => request<Deliverable>("POST", `/deliverables/${id}/retry`),
-  bulkDeliverables: (body: { action: "approve" | "reject"; ids: string[]; note?: string; reason?: string }) =>
+  bulkDeliverables: (
+    body:
+      | { action: "approve"; items: { id: string; version: number }[]; note?: string }
+      | { action: "reject"; ids: string[]; reason?: string },
+  ) =>
     request<BulkResult>("POST", "/deliverables/bulk", body),
   deliverableAudit: (id: string) => request<DeliverableAudit[]>("GET", `/deliverables/${id}/audit`),
 

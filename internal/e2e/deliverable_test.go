@@ -129,7 +129,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/retry", nil, &apiErr); code != 409 || apiErr.Error.Code != "invalid_transition" {
 		t.Fatalf("retry from PENDING_REVIEW: %d %+v", code, apiErr)
 	}
-	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{"note": "lgtm"}, &d); code != 200 || d.Status != deliverable.StatusApproved {
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{"version": edited.Version, "note": "lgtm"}, &d); code != 200 || d.Status != deliverable.StatusApproved {
 		t.Fatalf("approve: %d %+v", code, d)
 	}
 	e.deliverer.Tick(ctx)
@@ -159,7 +159,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 	var f deliverable.Deliverable
 	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Retro", "payload": map[string]any{"content": "notes"}, "action_connector_id": action.ID, "submit": true}, &f)
 	fake.fail.Store(true)
-	e.do("POST", "/deliverables/"+f.ID.String()+"/approve", nil, nil)
+	e.do("POST", "/deliverables/"+f.ID.String()+"/approve", map[string]any{"version": f.Version}, nil)
 	e.deliverer.Tick(ctx)
 	e.do("GET", "/deliverables/"+f.ID.String(), nil, &f)
 	if f.Status != deliverable.StatusFailed || !strings.Contains(f.ErrorMessage, "simulated outage") {
@@ -179,7 +179,7 @@ func TestDeliverablesReviewAndAct(t *testing.T) {
 	e.do("PATCH", "/connectors/"+action.ID.String(), map[string]any{"is_active": false}, nil)
 	var n deliverable.Deliverable
 	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "fyi"}, "submit": true}, &n)
-	e.do("POST", "/deliverables/"+n.ID.String()+"/approve", nil, nil)
+	e.do("POST", "/deliverables/"+n.ID.String()+"/approve", map[string]any{"version": n.Version}, nil)
 	before := len(fake.calls())
 	e.deliverer.Tick(ctx)
 	e.do("GET", "/deliverables/"+n.ID.String(), nil, &n)
