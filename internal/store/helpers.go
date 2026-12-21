@@ -10,6 +10,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+
+	"github.com/j75689/cueflow/internal/connector"
 )
 
 // Slugify derives an ASCII slug; non-ASCII names (e.g. Chinese) fall back to "agent-xxxx".
@@ -86,6 +88,21 @@ type causedError struct {
 
 func (e *causedError) Error() string   { return e.err.Error() }
 func (e *causedError) Unwrap() []error { return []error{e.err, e.cause} }
+
+// ToolPrefixConflict refuses a tool server name whose tool prefix (connector.ToolPrefix) another
+// tool server in tools, other than self, already has: agents may be granted both, and the second
+// server's tools would be renamed out from under the prefix the prompt names. Connectors are
+// instance-wide, so tools is every tool server.
+func ToolPrefixConflict(name string, self uuid.UUID, tools []*Connector) error {
+	prefix := connector.ToolPrefix(name)
+	for _, c := range tools {
+		if c.ID != self && connector.ToolPrefix(c.Name) == prefix {
+			return Invalid(fmt.Sprintf("tool server %q already gives its tools the name prefix %q; choose a name that does not reduce to %q",
+				c.Name, prefix+"__", prefix))
+		}
+	}
+	return nil
+}
 
 // ValidTaskFileName checks a file name: valid UTF-8, 1–200 characters, "/"-separated parts that are
 // neither empty nor "." or "..", no backslashes or control characters.

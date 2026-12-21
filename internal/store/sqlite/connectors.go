@@ -87,6 +87,15 @@ func (s *Store) CreateConnector(ctx context.Context, name, typ string, active bo
 	if err := spec.Validate(spec.WithDefaults(merge(cfg, secrets))); err != nil {
 		return nil, store.Invalid(err.Error())
 	}
+	if spec.Kind == connector.KindTools {
+		tools, err := s.ListConnectors(ctx, string(connector.KindTools))
+		if err != nil {
+			return nil, err
+		}
+		if err := store.ToolPrefixConflict(truncate(name, 64), uuid.Nil, tools); err != nil {
+			return nil, err
+		}
+	}
 	id := uuid.New()
 	sealed, err := s.box.SealMap(secrets, id[:])
 	if err != nil {
@@ -143,6 +152,17 @@ func (s *Store) UpdateConnector(ctx context.Context, id uuid.UUID, patch store.C
 		}
 		if patch.IsActive != nil {
 			active = *patch.IsActive
+		}
+		// Only a rename is checked, so tool servers stored before the check whose prefixes already
+		// collide can still be edited.
+		if spec.Kind == connector.KindTools && truncate(name, 64) != cur.Name {
+			tools, err := s.ListConnectors(ctx, string(connector.KindTools))
+			if err != nil {
+				return err
+			}
+			if err := store.ToolPrefixConflict(truncate(name, 64), id, tools); err != nil {
+				return err
+			}
 		}
 		sealed, err := s.box.SealMap(secrets, id[:])
 		if err != nil {
