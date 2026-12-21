@@ -39,8 +39,9 @@ export default function DeliverablesPage() {
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const [rejecting, setRejecting] = useState<Deliverable | null>(null);
-  // Bulk selection: ids of pending deliverables.
-  const [selected, setSelected] = useState<Set<string>>(new Set());
+  // Bulk selection: ids of pending deliverables, each with the version shown when it was ticked, so
+  // bulk approve sends what the reviewer saw even if the list has since reloaded a revision.
+  const [selected, setSelected] = useState<Map<string, number>>(new Map());
   const [bulkRejecting, setBulkRejecting] = useState(false);
   const [bulkBusy, setBulkBusy] = useState<"approve" | "reject" | null>(null);
 
@@ -65,12 +66,14 @@ export default function DeliverablesPage() {
   useServerEvent(["deliverable.updated", "deliverable.deleted"], refresh);
   // Whenever the list is reloaded (a filter, a search, a live update) the selection is pruned to the
   // pending items still in it: a card that left the list leaves the selection, one still shown
-  // stays ticked.
+  // stays ticked with the version it was ticked at.
   const loaded = items.data;
   useEffect(() => {
     if (!loaded) return;
     setSelected((cur) => {
-      const keep = new Set(loaded.items.filter((d) => d.status === "PENDING_REVIEW" && cur.has(d.id)).map((d) => d.id));
+      const keep = new Map(
+        loaded.items.filter((d) => d.status === "PENDING_REVIEW" && cur.has(d.id)).map((d) => [d.id, cur.get(d.id)!]),
+      );
       return keep.size === cur.size ? cur : keep;
     });
   }, [loaded]);
@@ -84,7 +87,7 @@ export default function DeliverablesPage() {
     } catch (e) {
       if (e instanceof ApiError && e.code === "version_conflict") {
         toast.error(`This deliverable ${CHANGED}.`);
-        toggleSelect(id, false);
+        toggleSelect(id, null);
         refresh();
       } else toast.error(e);
     } finally {
@@ -94,10 +97,11 @@ export default function DeliverablesPage() {
 
   const pending = items.data?.items.filter((d) => d.status === "PENDING_REVIEW") ?? [];
   const chosen = pending.filter((d) => selected.has(d.id));
-  const toggleSelect = (id: string, on: boolean) =>
+  // toggleSelect ticks id at the version shown, or unticks it when version is null.
+  const toggleSelect = (id: string, version: number | null) =>
     setSelected((cur) => {
-      const next = new Set(cur);
-      if (on) next.add(id);
+      const next = new Map(cur);
+      if (version !== null) next.set(id, version);
       else next.delete(id);
       return next;
     });
@@ -113,14 +117,14 @@ export default function DeliverablesPage() {
     try {
       const res = await api.bulkDeliverables(
         verb === "approve"
-          ? { action: verb, items: chosen.map((d) => ({ id: d.id, version: d.version })) }
+          ? { action: verb, items: chosen.map((d) => ({ id: d.id, version: selected.get(d.id)! })) }
           : { action: verb, ids: chosen.map((d) => d.id), reason },
       );
       const title = Object.fromEntries(chosen.map((d) => [d.id, d.title || shortId(d.id)]));
       // A changed item is deselected: it needs another look, not another click.
       const changed = res.failed.filter((f) => f.code === "version_conflict");
       const others = res.failed.filter((f) => f.code !== "version_conflict");
-      setSelected(new Set(others.map((f) => f.id)));
+      setSelected(new Map(others.map((f) => [f.id, selected.get(f.id)!])));
       if (changed.length)
         toast.error(
           `${plural(changed.length, "deliverable")} ${CHANGED}: ${changed
@@ -257,7 +261,7 @@ export default function DeliverablesPage() {
         <div className="sticky top-12 z-20 mb-2.5 flex min-h-11 flex-wrap items-center gap-3 rounded-lg border border-line bg-surface/95 px-3 py-1.5 backdrop-blur md:top-0">
           <Checkbox
             checked={chosen.length > 0 && chosen.length === pending.length}
-            onChange={(on) => setSelected(on ? new Set(pending.map((d) => d.id)) : new Set())}
+            onChange={(on) => setSelected(on ? new Map(pending.map((d) => [d.id, selected.get(d.id) ?? d.version])) : new Map())}
             label={chosen.length ? `${chosen.length} selected` : "Select all"}
             disabled={!!bulkBusy}
           />
@@ -311,7 +315,7 @@ export default function DeliverablesPage() {
                       <div className="pt-0.5">
                         <Checkbox
                           checked={selected.has(d.id)}
-                          onChange={(on) => toggleSelect(d.id, on)}
+                          onChange={(on) => toggleSelect(d.id, on ? d.version : null)}
                           label={<span className="sr-only">Select {d.title || "deliverable"}</span>}
                           disabled={!!bulkBusy}
                         />
