@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -25,7 +24,7 @@ import (
 
 const externalCallTimeout = 2 * time.Minute
 
-var unsafeName = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+var unsafeName = connector.UnsafeToolChars
 
 // builtinTools is toolsFor with each tool's ForAgent description and schema applied.
 func (c *Crew) builtinTools(ctx context.Context, a *store.Agent) []tool {
@@ -55,13 +54,7 @@ func (c *Crew) agentTools(ctx context.Context, a *store.Agent) (out []tool, down
 		if err != nil || !conn.IsActive || conn.Kind != connector.KindTools {
 			continue
 		}
-		prefix := strings.Trim(strings.ToLower(unsafeName.ReplaceAllString(conn.Name, "_")), "_")
-		if len(prefix) > 20 {
-			prefix = prefix[:20]
-		}
-		if prefix == "" {
-			prefix = "mcp"
-		}
+		prefix := connector.ToolPrefix(conn.Name)
 		list, err := c.listExternal(ctx, id)
 		if err != nil {
 			c.logger.Warn("mcp tool server unavailable", "server", conn.Name, "err", err)

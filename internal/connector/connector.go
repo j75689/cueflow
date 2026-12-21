@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -293,6 +294,22 @@ func RiskyTool(t ExternalTool) bool { return t.Destructive || riskyName.MatchStr
 
 // ValidPermission reports whether p is allow, ask or deny.
 func ValidPermission(p string) bool { return p == PermAllow || p == PermAsk || p == PermDeny }
+
+// UnsafeToolChars matches runs of characters a tool name may not contain.
+var UnsafeToolChars = regexp.MustCompile(`[^a-zA-Z0-9_-]+`)
+
+// ToolPrefix is what agents see a tool server's tool names start with, before "__": the server's
+// name lower-cased, unsafe characters replaced, at most 20 characters, "mcp" if nothing is left.
+func ToolPrefix(name string) string {
+	prefix := strings.Trim(strings.ToLower(UnsafeToolChars.ReplaceAllString(name, "_")), "_")
+	if len(prefix) > 20 {
+		prefix = prefix[:20]
+	}
+	if prefix == "" {
+		prefix = "mcp"
+	}
+	return prefix
+}
 
 // ToolLister is implemented by MCP-backed connectors so the UI can show their tools.
 type ToolLister interface {
