@@ -475,6 +475,33 @@ message people, delete data or move money are flagged *risky*; allowing one asks
 server that adds tools later gets the defaults for them, so no new tool runs unattended unless it is
 read-only. Permissions are the operator's call: an allowed tool runs outside CueFlow's review.
 
+### Tool names and prefixes
+
+A tool server's tools are named `<prefix>__<tool>`. The prefix is the server's name lower-cased, with every run of
+characters outside `a-z 0-9 _ -` turned into `_`, leading and trailing `_` removed, and cut to 20 characters
+(`mcp` if nothing is left): a server named `Notes` gives `notes__search`. The whole tool name is cut to 60
+characters.
+
+Two tool servers must not give the same prefix, because an agent can be granted both. Creating or renaming a
+tool server whose name has the same prefix as another tool server (any agent, active or not) is refused with
+`400 invalid_argument`:
+
+```text
+tool server "Notes" already gives its tools the name prefix "notes__" (from the first 20 characters of its name); choose a name that does not reduce to "notes"
+```
+
+Left **blank**, the name is filled in (`MCP · <command>` for stdio, `MCP · <host>` for HTTP). If that prefix is taken,
+the default is numbered instead: `MCP 2 · <host>`, `MCP 3 · <host>`, ... Names are stored cut to 64 characters
+and checked as stored.
+
+CueFlow's own tools are marked to load up front in Claude Code and connector tools are not;
+see [external-agents.md](external-agents.md#external-agents-acp).
+
+**Upgrading.** Existing tool servers and their tool names are unchanged, and there is no migration. Two servers that
+already share a prefix keep working, and you can still edit them without renaming. Renaming one of them, or creating
+a new server that collides, now returns the `400` above: choose a name whose first 20 characters (after the
+replacements above) differ. Two requests creating colliding servers at the same moment can still both succeed; rename one.
+
 ## 12. End-to-end example
 
 In Command, the user types: "Every morning at 8, summarize AI news and draft a Threads post".

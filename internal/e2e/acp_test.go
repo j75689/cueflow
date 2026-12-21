@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -114,6 +115,48 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 	}
 	defer cs.Close()
+	// The prompt names exactly CueFlow's own tools the run's server serves (those that load up front),
+	// and every connected server's tool it serves under the caveat that such a tool may be unavailable,
+	// or, for a server that failed to list its tools at run start, that server's name prefix.
+	if list, err := cs.ListTools(ctx, nil); err == nil {
+		var own, connected []string
+		for _, tl := range list.Tools {
+			if tl.Meta["anthropic/alwaysLoad"] == true {
+				own = append(own, tl.Name)
+			} else {
+				connected = append(connected, tl.Name)
+			}
+		}
+		named := func(prefix string) []string {
+			_, rest, found := strings.Cut(text, prefix)
+			if !found {
+				return nil
+			}
+			listed, _, _ := strings.Cut(rest, ". ")
+			out := strings.Split(listed, ", ")
+			slices.Sort(out)
+			return out
+		}
+		ownNamed := named("Tools in this run: ")
+		connectedNamed := named("Tools from connected servers, unavailable if their server fails: ")
+		var prefixes []string // "Notes (notes__)" -> notes__
+		if _, rest, found := strings.Cut(text, "whose tools may still be served under these name prefixes: "); found {
+			listed, _, _ := strings.Cut(rest, "; ")
+			for _, s := range strings.Split(listed, ", ") {
+				if i := strings.LastIndex(s, " ("); i >= 0 {
+					prefixes = append(prefixes, strings.TrimSuffix(s[i+2:], ")"))
+				}
+			}
+		}
+		covered := func(n string) bool {
+			return slices.Contains(connectedNamed, n) || slices.ContainsFunc(prefixes, func(p string) bool { return strings.HasPrefix(n, p) })
+		}
+		if slices.Equal(ownNamed, own) && !slices.ContainsFunc(connected, func(n string) bool { return !covered(n) }) {
+			say("Prompt lists the served tools. ")
+		} else {
+			say(fmt.Sprintf("Prompt lists %v and connected %v (prefixes %v), the server serves %v and connected %v. ", ownNamed, connectedNamed, prefixes, own, connected))
+		}
+	}
 	call := func(name string, args map[string]any) string {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		if err != nil {
@@ -218,6 +261,7 @@ func TestExternalACPAgentRun(t *testing.T) {
 	joined := strings.Join(thread, "\n")
 	for _, want := range []string{
 		"message:Reading the task.",            // streamed agent text
+		"Prompt lists the served tools.",       // toolsNote
 		`Refused \"Bash: rm -rf /\" (execute)`, // permission policy
 		`"tool":"create_post_draft"`,           // CueFlow tool call logged by the MCP server
 		"result:Done via ACP.",

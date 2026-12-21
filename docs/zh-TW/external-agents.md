@@ -8,6 +8,22 @@ agent 可以改由 Claude Code、Codex、Gemini CLI、OpenCode 或 Goose 執行�
 
 Docker 要用 `agents` 映像（[docker.md](docker.md#映像版本)）；Cloud Run 上沒有 agent CLI，請改用 Runner。
 
+**工具。** 每次執行專屬的 MCP 伺服器會在 `tools/list` 為 CueFlow 自己的每個工具加上 `_meta` `{"anthropic/alwaysLoad": true}`，
+讓 Claude Code 一開始就載入，而不是延後到它的工具搜尋才找；搜尋沒找到時，agent 可能因此斷定 `web_search` 這類已授權的工具不存在。
+`cueflow mcp-bridge` 會原封不動轉傳 `_meta`，self-driven agent 的 `/mcp` 每個工具都有。已連接的 MCP 伺服器（`mcp_server` connector）的工具
+不帶 `_meta`，維持延後載入：大型伺服器否則每次執行都會塞滿 agent 的上下文。這沒有對應的設定。
+
+每次 ACP 執行（本機或 Runner）的 prompt 開頭還會有一段說明：
+
+> Tools in this run: `<CueFlow 的工具名稱>`. Tools from connected servers, unavailable if their server fails:
+> `<connector 工具名稱>`. Your client may not have loaded them all; if one is missing, search its exact name
+> before saying so.
+
+第二句只在 agent 有已連接的伺服器時出現。若某個已連接的伺服器在執行開始時列不出工具，說明裡會連同它的工具名稱前綴一起列出，
+例如 `Notes (notes__)`：「Connected servers that failed to list their tools at run start, whose tools may still be served under
+these name prefixes: Notes (notes__); to find them, search the prefix.」前綴的規則見
+[agentic-flow.md](agentic-flow.md#11b-外部工具mcp-server)。
+
 **環境變數。** 外部 agent 與 stdio MCP 伺服器（`mcp_server` connector），不論在 CueFlow 主機或 Runner 上，
 繼承的都是主機的環境變數扣掉 CueFlow 自己的設定：所有 `CUEFLOW_*` 與 `DATABASE_*` 變數都不會傳入，包括金鑰、
 資料庫網址、admin 與 MCP token 以及它們的 `_FILE` 路徑。其他變數照常傳入，例如 `PATH`、`HOME` 與模型供應商的憑證

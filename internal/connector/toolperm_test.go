@@ -25,3 +25,17 @@ func TestDefaultPermission(t *testing.T) {
 		t.Error("risky classification")
 	}
 }
+
+func TestToolPrefix(t *testing.T) {
+	for name, want := range map[string]string{
+		"Notes":                        "notes",
+		"notes!":                       "notes",
+		"My Notes (v2)":                "my_notes_v2",
+		"!!!":                          "mcp",
+		"A very long tool server name": "a_very_long_tool_ser",
+	} {
+		if got := ToolPrefix(name); got != want {
+			t.Errorf("ToolPrefix(%q) = %q, want %q", name, got, want)
+		}
+	}
+}

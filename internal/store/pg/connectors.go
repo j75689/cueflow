@@ -80,13 +80,26 @@ func (s *Store) CreateConnector(ctx context.Context, name, typ string, active bo
 	if !ok {
 		return nil, store.Invalid(fmt.Sprintf("unknown connector type %q", typ))
 	}
-	if strings.TrimSpace(name) == "" {
+	unnamed := strings.TrimSpace(name) == ""
+	if unnamed {
 		name = spec.NameFor(connector.Config(settings))
 	}
 	cfg, secrets := spec.Split(settings)
 	dropEmpty(secrets)
 	if err := spec.Validate(spec.WithDefaults(merge(cfg, secrets))); err != nil {
 		return nil, store.Invalid(err.Error())
+	}
+	if spec.Kind == connector.KindTools {
+		tools, err := s.ListConnectors(ctx, string(connector.KindTools))
+		if err != nil {
+			return nil, err
+		}
+		// A default name is numbered until its prefix is free; a name the user chose is refused.
+		if unnamed {
+			name = store.UniqueToolServerName(name, tools, func(n string) string { return truncate(n, 64) })
+		} else if err := store.ToolPrefixConflict(truncate(name, 64), uuid.Nil, tools); err != nil {
+			return nil, err
+		}
 	}
 	id := uuid.New()
 	sealed, err := s.box.SealMap(secrets, id[:])
@@ -144,6 +157,17 @@ func (s *Store) UpdateConnector(ctx context.Context, id uuid.UUID, patch store.C
 		}
 		if patch.IsActive != nil {
 			active = *patch.IsActive
+		}
+		// Only a rename is checked, so tool servers stored before the check whose prefixes already
+		// collide can still be edited.
+		if spec.Kind == connector.KindTools && truncate(name, 64) != cur.Name {
+			tools, err := s.ListConnectors(ctx, string(connector.KindTools))
+			if err != nil {
+				return err
+			}
+			if err := store.ToolPrefixConflict(truncate(name, 64), id, tools); err != nil {
+				return err
+			}
 		}
 		sealed, err := s.box.SealMap(secrets, id[:])
 		if err != nil {
