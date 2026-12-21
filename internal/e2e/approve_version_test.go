@@ -133,3 +133,44 @@ func TestApproveChecksReviewedVersion(t *testing.T) {
 		})
 	}
 }
+
+// A bulk approve with an item missing its version is refused whole (#182): the valid item named before
+// it does not move either, and neither does an old-shape ids request.
+func TestBulkApproveWithoutVersionMovesNothing(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	fake := &actionServer{}
+	var action store.Connector
+	if code := e.do("POST", "/connectors", map[string]any{"name": "Wiki", "type": "mcp_action",
+		"config": map[string]any{"endpoint_url": fake.start(t).URL}}, &action); code != 201 {
+		t.Fatalf("create action connector: %d", code)
+	}
+	var b, c deliverable.Deliverable
+	for title, d := range map[string]*deliverable.Deliverable{"B": &b, "C": &c} {
+		if code := e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": title,
+			"payload": map[string]any{"content": title}, "action_connector_id": action.ID, "submit": true}, d); code != 201 {
+			t.Fatalf("create %s: %d", title, code)
+		}
+	}
+
+	for name, body := range map[string]map[string]any{
+		"item without a version": {"action": "approve", "items": []map[string]any{{"id": b.ID, "version": b.Version}, {"id": c.ID}}},
+		"ids":                    {"action": "approve", "ids": []string{b.ID.String(), c.ID.String()}},
+	} {
+		var apiErr struct {
+			Error struct{ Code, Message string }
+		}
+		if code := e.do("POST", "/deliverables/bulk", body, &apiErr); code != 400 || apiErr.Error.Code != "invalid_argument" {
+			t.Fatalf("%s: %d %+v", name, code, apiErr)
+		}
+		e.deliverer.Tick(ctx)
+		for _, d := range []deliverable.Deliverable{b, c} {
+			if got, _ := e.ds.Get(ctx, d.ID); got.Status != deliverable.StatusPendingReview || got.Version != d.Version {
+				t.Fatalf("%s: %s moved to %s v%d", name, d.Title, got.Status, got.Version)
+			}
+		}
+		if n := len(fake.calls()); n != 0 {
+			t.Fatalf("%s: action ran %d times", name, n)
+		}
+	}
+}
