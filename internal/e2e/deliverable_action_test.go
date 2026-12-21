@@ -147,7 +147,7 @@ func TestAgentChoosesDeliverableAction(t *testing.T) {
 	}
 
 	// (d) The reviewer's pick at approval wins over the agent's preset.
-	if code := e.do("POST", "/deliverables/"+presetA.ID.String()+"/approve", map[string]any{"action_connector_id": wikiB.ID}, nil); code != 200 {
+	if code := e.do("POST", "/deliverables/"+presetA.ID.String()+"/approve", map[string]any{"version": presetA.Version, "action_connector_id": wikiB.ID}, nil); code != 200 {
 		t.Fatalf("approve: %d", code)
 	}
 	e.deliverer.Tick(ctx)
@@ -290,7 +290,7 @@ func TestDefaultActionConnector(t *testing.T) {
 
 	var d deliverable.Deliverable
 	e.do("POST", "/deliverables", map[string]any{"kind": "document", "title": "Memo", "payload": map[string]any{"content": "x"}, "submit": true}, &d)
-	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{"version": d.Version}, nil); code != 200 {
 		t.Fatalf("approve: %d", code)
 	}
 	e.deliverer.Tick(ctx)
@@ -338,7 +338,7 @@ func TestPickedActionGone(t *testing.T) {
 		}
 	}
 	refused("pending review")
-	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{}, nil); code != 200 {
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{"version": d.Version}, nil); code != 200 {
 		t.Fatalf("approve: %d", code)
 	}
 	refused("approved")

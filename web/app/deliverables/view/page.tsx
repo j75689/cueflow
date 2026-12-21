@@ -477,7 +477,12 @@ function DeliverableView() {
       void audit.reload();
       toast.success(msg);
     } catch (e) {
-      toast.error(e);
+      if (e instanceof ApiError && e.code === "version_conflict") {
+        // Only approve sends a version: the item was revised after the reviewer looked at it.
+        void item.reload();
+        void audit.reload();
+        toast.error("This item changed since you looked at it. Review it again before approving.");
+      } else toast.error(e);
     } finally {
       setBusy(null);
     }
@@ -578,7 +583,7 @@ function DeliverableView() {
                   if (!saved) return;
                   await act(
                     "approve",
-                    () => api.approveDeliverable(id),
+                    () => api.approveDeliverable(id, { version: saved.version }),
                     d.kind === "post" ? "Approved — handed to the publisher" : "Approved",
                   );
                 }}

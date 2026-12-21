@@ -265,8 +265,8 @@ sequenceDiagram
     participant P as 發布器 / action connector
     participant Z as MCP 伺服器
 
-    R->>API: POST /deliverables/{id}/approve
-    API->>DB: PENDING_REVIEW → APPROVED（+ audit）
+    R->>API: POST /deliverables/{id}/approve {version}
+    API->>DB: PENDING_REVIEW → APPROVED（+ audit），僅限版本仍是審核時看到的（否則 409）
     API->>W: Wake()
     W->>DB: APPROVED → QUEUED（+ audit）
     W->>DB: 認領：lease_until = now+10m、attempts+1（SKIP LOCKED）

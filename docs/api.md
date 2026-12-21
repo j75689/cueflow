@@ -121,8 +121,8 @@ and `deliverable_transitions`; `/stats` adds `deliverables_by_status`; `GET /tas
 | GET | `/deliverables/{id}` | | |
 | PATCH | `/deliverables/{id}` | `{"version","title"?,"payload"?,"action_connector_id"?}` | Only `DRAFT` / `PENDING_REVIEW`; `409` on a stale version; the diff is audited |
 | DELETE | `/deliverables/{id}` | | `DRAFT` and `REJECTED` only |
-| POST | `/deliverables/{id}/submit` `/approve` `/reject` `/retry` | approve: `{"note"?,"action_connector_id"?}` (omit it to keep the item's own choice; none chosen means nothing runs), reject: `{"reason"?}` | Same rules as posts. Approve answers `400 invalid_argument` when the kind refuses the item as it stands (a `post` with no accounts for a publisher that needs them, or no publisher to use) |
-| POST | `/deliverables/bulk` | `{"action":"approve"\|"reject","ids":[id,...],"note"?,"reason"?}` | Up to 200 ids, each its own transition: `{"ok":[id],"failed":[{"id","code","message"}]}` with the single endpoints' codes (`invalid_transition`, `not_found`, `invalid_argument`); `200` even when every id failed. A database error stops the batch: that id is `internal`, the rest `not_attempted` |
+| POST | `/deliverables/{id}/submit` `/approve` `/reject` `/retry` | approve: `{"version","note"?,"action_connector_id"?}` (`action_connector_id`: omit it to keep the item's own choice; none chosen means nothing runs), reject: `{"reason"?}` | Same rules as posts. Approve needs the `version` the reviewer saw (`400 invalid_argument` without it) and answers `409 version_conflict` when the item has changed since, unmoved: look again and approve the new version. It also answers `400 invalid_argument` when the kind refuses the item as it stands (a `post` with no accounts for a publisher that needs them, or no publisher to use) |
+| POST | `/deliverables/bulk` | approve: `{"action":"approve","items":[{"id","version"},...],"note"?}`, reject: `{"action":"reject","ids":[id,...],"reason"?}` | Up to 200 items (approve) or ids (reject); approve with `ids` or an item without `version` is `400` and moves nothing. Each is its own transition: `{"ok":[id],"failed":[{"id","code","message"}]}` with the single endpoints' codes (`invalid_transition`, `not_found`, `invalid_argument`, `version_conflict`); `200` even when every id failed. A database error stops the batch: that id is `internal`, the rest `not_attempted` |
 | GET | `/deliverables/{id}/audit` | | `[{action, actor, from_status, to_status, note, payload_diff, created_at}]` |
 
 ```json
@@ -131,6 +131,30 @@ and `deliverable_transitions`; `/stats` adds `deliverables_by_status`; `GET /tas
  "action_connector_id":"uuid|null","external_ids":{"page":"wiki-1"},"result":{"url":"https://..."},
  "attempts":1,"version":4,"created_by":"system_agent","acted_at":"...","created_at":"...","updated_at":"..."}
 ```
+
+Upgrading to 1.10.3: approving now needs the `version` the reviewer saw, so a script or integration that approves
+without one gets `400 invalid_argument` after the upgrade. Nothing is migrated, and submit, reject and retry
+are unchanged. Read the version from `GET /deliverables/{id}` (or the item in a list) and send it back:
+
+```sh
+# before: approved whatever the item held at that moment
+curl -X POST "$CUEFLOW/api/v1/deliverables/$ID/approve" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"note":"ok"}'
+# after: approves version 2 only; the GET response carries "version"
+curl "$CUEFLOW/api/v1/deliverables/$ID" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN"
+curl -X POST "$CUEFLOW/api/v1/deliverables/$ID/approve" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"version":2,"note":"ok"}'
+# bulk approve: items instead of ids (bulk reject still takes ids)
+curl -X POST "$CUEFLOW/api/v1/deliverables/bulk" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"approve","items":[{"id":"'"$ID"'","version":2},{"id":"'"$ID2"'","version":5}]}'
+```
+
+On `409 version_conflict` the item changed after it was read (an agent revised it, or someone saved an edit) and is
+still `PENDING_REVIEW`; no action connector or publisher ran. Fetch it again, look at the new content, and approve the
+new version if it is still right: do not retry with the same version, and do not loop on a fresh one without looking.
+In a bulk approve the stale items come back in `failed` with `version_conflict` and the others still go through. The
+dashboard does this for you: it shows "changed since you looked at it; review it again", reloads and unticks the item, and never retries by itself.
 
 Agents with the `deliverables` capability get `create_deliverable`, `list_deliverables`, `get_deliverable` and
 `revise_deliverable`; with `action_connector_ids` on the agent, `create_deliverable` also takes `action` (a connector name) and

@@ -41,7 +41,7 @@ func TestApproveRefusesPostItsPublisherCannotTake(t *testing.T) {
 	var apiErr struct {
 		Error struct{ Code, Message string }
 	}
-	if code := e.do("POST", "/deliverables/"+none.ID.String()+"/approve", nil, &apiErr); code != 400 || apiErr.Error.Code != "invalid_argument" {
+	if code := e.do("POST", "/deliverables/"+none.ID.String()+"/approve", map[string]any{"version": none.Version}, &apiErr); code != 400 || apiErr.Error.Code != "invalid_argument" {
 		t.Fatalf("approve without accounts: %d %+v", code, apiErr)
 	}
 	var got deliverable.Deliverable
@@ -50,7 +50,7 @@ func TestApproveRefusesPostItsPublisherCannotTake(t *testing.T) {
 	}
 
 	gone := post("deleted publisher", []string{"a1"}, uuid.New())
-	if code := e.do("POST", "/deliverables/"+gone.ID.String()+"/approve", nil, &apiErr); code != 400 {
+	if code := e.do("POST", "/deliverables/"+gone.ID.String()+"/approve", map[string]any{"version": gone.Version}, &apiErr); code != 400 {
 		t.Fatalf("approve with a missing publisher: %d %+v", code, apiErr)
 	}
 
@@ -61,7 +61,7 @@ func TestApproveRefusesPostItsPublisherCannotTake(t *testing.T) {
 		t.Fatalf("disable connector: %d", code)
 	}
 	disabled := post("disabled publisher", []string{"a1"}, off.ID)
-	if code := e.do("POST", "/deliverables/"+disabled.ID.String()+"/approve", nil, &apiErr); code != 400 || !strings.Contains(apiErr.Error.Message, "disabled") {
+	if code := e.do("POST", "/deliverables/"+disabled.ID.String()+"/approve", map[string]any{"version": disabled.Version}, &apiErr); code != 400 || !strings.Contains(apiErr.Error.Message, "disabled") {
 		t.Fatalf("approve with a disabled publisher: %d %+v", code, apiErr)
 	}
 
@@ -70,7 +70,8 @@ func TestApproveRefusesPostItsPublisherCannotTake(t *testing.T) {
 		OK     []uuid.UUID `json:"ok"`
 		Failed []struct{ ID, Code, Message string }
 	}
-	if code := e.do("POST", "/deliverables/bulk", map[string]any{"action": "approve", "ids": []string{none.ID.String(), with.ID.String()}}, &res); code != 200 {
+	if code := e.do("POST", "/deliverables/bulk", map[string]any{"action": "approve", "items": []map[string]any{
+		{"id": none.ID, "version": none.Version}, {"id": with.ID, "version": with.Version}}}, &res); code != 200 {
 		t.Fatalf("bulk: %d", code)
 	}
 	if len(res.OK) != 1 || res.OK[0] != with.ID || len(res.Failed) != 1 || res.Failed[0].ID != none.ID.String() || res.Failed[0].Code != "invalid_argument" {
@@ -82,7 +83,7 @@ func TestApproveRefusesPostItsPublisherCannotTake(t *testing.T) {
 		"payload": map[string]any{"content": "no accounts", "platforms": []string{"threads"}, "publisher_connector_id": pub.ID, "accounts": []string{"a2"}}}, &got); code != 200 {
 		t.Fatalf("pick accounts: %d", code)
 	}
-	if code := e.do("POST", "/deliverables/"+none.ID.String()+"/approve", nil, &got); code != 200 || got.Status != deliverable.StatusApproved {
+	if code := e.do("POST", "/deliverables/"+none.ID.String()+"/approve", map[string]any{"version": got.Version}, &got); code != 200 || got.Status != deliverable.StatusApproved {
 		t.Fatalf("approve after picking accounts: %d %s", code, got.Status)
 	}
 }

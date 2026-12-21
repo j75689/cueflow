@@ -75,7 +75,7 @@ func TestPerAccountPublishAndPartialRetry(t *testing.T) {
 		t.Fatalf("accounts not stored: %+v", pp.Accounts)
 	}
 
-	e.do("POST", "/deliverables/"+post.ID.String()+"/approve", map[string]any{}, nil)
+	e.do("POST", "/deliverables/"+post.ID.String()+"/approve", map[string]any{"version": post.Version}, nil)
 	e.deliverer.Tick(ctx)
 	got, _ := e.ds.Get(ctx, post.ID)
 	if got.Status != deliverable.StatusFailed || got.ExternalIDs["remote"] != "r1" {

@@ -91,7 +91,7 @@ func TestPostDeliverablesFlow(t *testing.T) {
 	}
 
 	// Reviewer approves; the deliverable worker publishes through the publisher connector.
-	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", nil, nil); code != 200 {
+	if code := e.do("POST", "/deliverables/"+d.ID.String()+"/approve", map[string]any{"version": d.Version}, nil); code != 200 {
 		t.Fatalf("approve: %d", code)
 	}
 	e.deliverer.Tick(ctx)
@@ -117,7 +117,7 @@ func TestPostDeliverablesFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.do("POST", "/deliverables/"+f.ID.String()+"/approve", nil, nil)
+	e.do("POST", "/deliverables/"+f.ID.String()+"/approve", map[string]any{"version": f.Version}, nil)
 	e.deliverer.Tick(ctx)
 	f, _ = e.ds.Get(ctx, f.ID)
 	if f.Status != deliverable.StatusFailed || !strings.Contains(f.ErrorMessage, "simulated rate limit") {

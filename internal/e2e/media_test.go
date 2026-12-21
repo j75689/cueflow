@@ -108,7 +108,7 @@ func TestMediaUploadGenerateAndServe(t *testing.T) {
 	accountsMu.Lock()
 	accountsReqs = nil
 	accountsMu.Unlock()
-	e.do("POST", "/deliverables/"+post.ID.String()+"/approve", map[string]any{}, nil)
+	e.do("POST", "/deliverables/"+post.ID.String()+"/approve", map[string]any{"version": post.Version}, nil)
 	e.deliverer.Tick(context.Background())
 	accountsMu.Lock()
 	defer accountsMu.Unlock()

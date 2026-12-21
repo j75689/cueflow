@@ -148,13 +148,13 @@ func (h *handlers) remove(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (h *handlers) transition(w http.ResponseWriter, r *http.Request, to Status, action Action, note string, opts *TransitionOpts) {
+func (h *handlers) transition(w http.ResponseWriter, r *http.Request, to Status, action Action, note string, opts *TransitionOpts, version int) {
 	id, err := api.PathID(r)
 	if err != nil {
 		h.s.Fail(w, err)
 		return
 	}
-	d, err := h.apply(r.Context(), id, to, action, note, opts)
+	d, err := h.apply(r.Context(), id, to, action, note, opts, version)
 	if err != nil {
 		h.s.Fail(w, err)
 		return
@@ -167,15 +167,22 @@ func (h *handlers) transition(w http.ResponseWriter, r *http.Request, to Status,
 
 // apply is one reviewer transition and its event; the single endpoints and bulk both go through it,
 // so a rule added here (an org check, say) holds for both. Waking the dispatcher is the caller's.
-func (h *handlers) apply(ctx context.Context, id uuid.UUID, to Status, action Action, note string, opts *TransitionOpts) (*Deliverable, error) {
+// version is the one the reviewer approved; other moves ignore it.
+func (h *handlers) apply(ctx context.Context, id uuid.UUID, to Status, action Action, note string, opts *TransitionOpts, version int) (*Deliverable, error) {
 	if to == StatusApproved {
-		// The kind may refuse the approval (e.g. a post with no accounts for a publisher that needs them);
-		// checked on the locked row, so an edit cannot slip in between.
+		// The approval is for the version the reviewer saw, and the kind may refuse it (e.g. a post with
+		// no accounts for a publisher that needs them); both checked on the locked row, so an edit cannot
+		// slip in between.
 		o := TransitionOpts{}
 		if opts != nil {
 			o = *opts
 		}
-		o.Check = approvable
+		o.Check = func(ctx context.Context, cur *Deliverable) error {
+			if cur.Version != version {
+				return domain.ErrVersionConflict
+			}
+			return approvable(ctx, cur)
+		}
 		opts = &o
 	}
 	d, err := h.m.Store.Transition(ctx, id, to, action, ActorReviewer, note, opts)
@@ -195,11 +202,12 @@ func approvable(ctx context.Context, d *Deliverable) error {
 }
 
 func (h *handlers) submit(w http.ResponseWriter, r *http.Request) {
-	h.transition(w, r, StatusPendingReview, ActionSubmitted, "", nil)
+	h.transition(w, r, StatusPendingReview, ActionSubmitted, "", nil, 0)
 }
 
 func (h *handlers) approve(w http.ResponseWriter, r *http.Request) {
 	var req struct {
+		Version           *int                    `json:"version"`
 		Note              string                  `json:"note"`
 		ActionConnectorID api.Optional[uuid.UUID] `json:"action_connector_id"`
 	}
@@ -209,11 +217,15 @@ func (h *handlers) approve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Version == nil {
+		api.WriteError(w, http.StatusBadRequest, "invalid_argument", "version is required")
+		return
+	}
 	opts := &TransitionOpts{}
 	if req.ActionConnectorID.Set {
 		opts.ActionConnectorID = &req.ActionConnectorID.Value
 	}
-	h.transition(w, r, StatusApproved, ActionApproved, req.Note, opts)
+	h.transition(w, r, StatusApproved, ActionApproved, req.Note, opts, *req.Version)
 }
 
 func (h *handlers) reject(w http.ResponseWriter, r *http.Request) {
@@ -231,27 +243,35 @@ func (h *handlers) reject(w http.ResponseWriter, r *http.Request) {
 	if note == "" {
 		note = "rejected without a reason"
 	}
-	h.transition(w, r, StatusRejected, ActionRejected, note, &TransitionOpts{ReviewNote: &req.Reason})
+	h.transition(w, r, StatusRejected, ActionRejected, note, &TransitionOpts{ReviewNote: &req.Reason}, 0)
 }
 
 func (h *handlers) retry(w http.ResponseWriter, r *http.Request) {
-	h.transition(w, r, StatusQueued, ActionRetried, "manual retry", nil)
+	h.transition(w, r, StatusQueued, ActionRetried, "manual retry", nil, 0)
 }
 
 // bulkLimit is how many ids one bulk request takes: the list page's size.
 const bulkLimit = 200
 
+// bulkItem is one deliverable a bulk approve names, with the version the reviewer saw.
+type bulkItem struct {
+	ID      string `json:"id"`
+	Version *int   `json:"version"`
+}
+
 // bulk approves or rejects many deliverables in one request. Each id is its own transition (and
 // audit entry), so one that another reviewer already moved fails alone, with the single endpoint's
 // code, and the rest go through; the response says which was which. A database error stops the
 // batch, and the answer is still the per-id result: what moved before it, the id it hit, and the
-// ids not tried, so the caller never has to guess what the server did.
+// ids not tried, so the caller never has to guess what the server did. Approve names its items with
+// their versions (items), like the single endpoint; reject names ids.
 func (h *handlers) bulk(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Action string   `json:"action"`
-		IDs    []string `json:"ids"`
-		Note   string   `json:"note"`
-		Reason string   `json:"reason"`
+		Action string     `json:"action"`
+		IDs    []string   `json:"ids"`
+		Items  []bulkItem `json:"items"`
+		Note   string     `json:"note"`
+		Reason string     `json:"reason"`
 	}
 	if err := api.Decode(r, &req); err != nil {
 		h.s.Fail(w, err)
@@ -260,10 +280,26 @@ func (h *handlers) bulk(w http.ResponseWriter, r *http.Request) {
 	var to Status
 	var action Action
 	var opts *TransitionOpts
+	var items []bulkItem
 	note := strings.TrimSpace(req.Note)
 	switch req.Action {
 	case "approve":
 		to, action = StatusApproved, ActionApproved
+		if req.IDs != nil {
+			h.s.Fail(w, store.Invalid(`approve takes items: [{"id","version"}], not ids`))
+			return
+		}
+		if len(req.Items) == 0 || len(req.Items) > bulkLimit {
+			h.s.Fail(w, store.Invalid(fmt.Sprintf("items must name 1 to %d deliverables", bulkLimit)))
+			return
+		}
+		for _, it := range req.Items {
+			if it.Version == nil {
+				h.s.Fail(w, store.Invalid("every item needs its version"))
+				return
+			}
+		}
+		items = req.Items
 	case "reject":
 		to, action = StatusRejected, ActionRejected
 		reason := strings.TrimSpace(req.Reason)
@@ -272,12 +308,15 @@ func (h *handlers) bulk(w http.ResponseWriter, r *http.Request) {
 		if note == "" {
 			note = "rejected without a reason"
 		}
+		if len(req.IDs) == 0 || len(req.IDs) > bulkLimit {
+			h.s.Fail(w, store.Invalid(fmt.Sprintf("ids must name 1 to %d deliverables", bulkLimit)))
+			return
+		}
+		for _, id := range req.IDs {
+			items = append(items, bulkItem{ID: id, Version: new(int)}) // reject ignores the version
+		}
 	default:
 		h.s.Fail(w, store.Invalid(`action must be "approve" or "reject"`))
-		return
-	}
-	if len(req.IDs) == 0 || len(req.IDs) > bulkLimit {
-		h.s.Fail(w, store.Invalid(fmt.Sprintf("ids must name 1 to %d deliverables", bulkLimit)))
 		return
 	}
 	type failure struct {
@@ -288,7 +327,8 @@ func (h *handlers) bulk(w http.ResponseWriter, r *http.Request) {
 	ok, failed := []uuid.UUID{}, []failure{}
 	seen := map[uuid.UUID]bool{}
 	var stopped error
-	for _, raw := range req.IDs {
+	for _, it := range items {
+		raw := it.ID
 		if stopped != nil {
 			failed = append(failed, failure{raw, "not_attempted", "not attempted after an earlier error"})
 			continue
@@ -301,7 +341,7 @@ func (h *handlers) bulk(w http.ResponseWriter, r *http.Request) {
 		} else {
 			seen[id] = true
 			var d *Deliverable
-			if d, err = h.apply(r.Context(), id, to, action, note, opts); err == nil {
+			if d, err = h.apply(r.Context(), id, to, action, note, opts, *it.Version); err == nil {
 				ok = append(ok, d.ID)
 				continue
 			}
