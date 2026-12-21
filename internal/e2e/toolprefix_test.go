@@ -107,3 +107,29 @@ func TestBlankToolServerNamesGetFreePrefixes(t *testing.T) {
 		t.Fatalf("create typed colliding name: %d, want 400", code)
 	}
 }
+
+// A default name is stored cut to 64 characters, and the cut can change its tool prefix: the CJK
+// run below collapses, so the stored name reduces to "mcp_node_srv" while the full one reaches
+// "server.js". The free-prefix check runs on the stored name, numbered or not (QA D5).
+func TestBlankToolServerNameCheckedAsStored(t *testing.T) {
+	e := setup(t)
+	path := "/srv/" + strings.Repeat("工具", 30) + "/server.js"
+	var names []string
+	prefixes := map[string]bool{}
+	for _, port := range []string{"--port=1", "--port=2"} {
+		var c store.Connector
+		code := e.do("POST", "/connectors", map[string]any{"name": "", "type": "mcp_server",
+			"config": map[string]any{"transport": "stdio", "command": "node", "args": []string{path, port}}}, &c)
+		if code != 201 {
+			t.Fatalf("create %s: %d", port, code)
+		}
+		names = append(names, c.Name)
+		prefixes[connector.ToolPrefix(c.Name)] = true
+	}
+	if !strings.HasPrefix(names[1], "MCP 2 · node /srv/") || len([]rune(names[1])) != 64 {
+		t.Fatalf("second name %q, want a 64-character \"MCP 2 · node /srv/…\"", names[1])
+	}
+	if len(prefixes) != 2 {
+		t.Fatalf("names %q share prefix %v", names, prefixes)
+	}
+}

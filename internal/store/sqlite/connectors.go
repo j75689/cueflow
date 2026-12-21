@@ -95,7 +95,7 @@ func (s *Store) CreateConnector(ctx context.Context, name, typ string, active bo
 		}
 		// A default name is numbered until its prefix is free; a name the user chose is refused.
 		if unnamed {
-			name = store.UniqueToolServerName(name, tools)
+			name = store.UniqueToolServerName(name, tools, func(n string) string { return truncate(n, 64) })
 		} else if err := store.ToolPrefixConflict(truncate(name, 64), uuid.Nil, tools); err != nil {
 			return nil, err
 		}

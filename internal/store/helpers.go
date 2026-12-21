@@ -107,14 +107,16 @@ func ToolPrefixConflict(name string, self uuid.UUID, tools []*Connector) error {
 // UniqueToolServerName returns name, the default name of a tool server created without one, or, if
 // another tool server in tools has its tool prefix, the first of "MCP 2 · …", "MCP 3 · …", … whose
 // prefix is free. The number follows the default's short first part, so it falls inside the prefix.
-func UniqueToolServerName(name string, tools []*Connector) string {
+// Each candidate is checked as fit stores it, since cutting a name can change its prefix.
+func UniqueToolServerName(name string, tools []*Connector, fit func(string) string) string {
 	taken := map[string]bool{}
 	for _, c := range tools {
 		taken[connector.ToolPrefix(c.Name)] = true
 	}
 	base, detail, _ := strings.Cut(name, " · ")
+	name = fit(name)
 	for n := 2; taken[connector.ToolPrefix(name)]; n++ {
-		name = connector.WithDetail(fmt.Sprintf("%s %d", base, n), detail)
+		name = fit(connector.WithDetail(fmt.Sprintf("%s %d", base, n), detail))
 	}
 	return name
 }
