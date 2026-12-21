@@ -132,6 +132,30 @@ and `deliverable_transitions`; `/stats` adds `deliverables_by_status`; `GET /tas
  "attempts":1,"version":4,"created_by":"system_agent","acted_at":"...","created_at":"...","updated_at":"..."}
 ```
 
+Upgrading to 1.10.3: approving now needs the `version` the reviewer saw, so a script or integration that approves
+without one gets `400 invalid_argument` after the upgrade. Nothing is migrated, and submit, reject and retry
+are unchanged. Read the version from `GET /deliverables/{id}` (or the item in a list) and send it back:
+
+```sh
+# before: approved whatever the item held at that moment
+curl -X POST "$CUEFLOW/api/v1/deliverables/$ID/approve" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"note":"ok"}'
+# after: approves version 2 only; the GET response carries "version"
+curl "$CUEFLOW/api/v1/deliverables/$ID" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN"
+curl -X POST "$CUEFLOW/api/v1/deliverables/$ID/approve" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"version":2,"note":"ok"}'
+# bulk approve: items instead of ids (bulk reject still takes ids)
+curl -X POST "$CUEFLOW/api/v1/deliverables/bulk" -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"action":"approve","items":[{"id":"'"$ID"'","version":2},{"id":"'"$ID2"'","version":5}]}'
+```
+
+On `409 version_conflict` the item changed after it was read (an agent revised it, or someone saved an edit) and is
+still `PENDING_REVIEW`; no action connector or publisher ran. Fetch it again, look at the new content, and approve the
+new version if it is still right: do not retry with the same version, and do not loop on a fresh one without looking.
+In a bulk approve the stale items come back in `failed` with `version_conflict` and the others still go through. The
+dashboard does this for you: it shows "changed since you looked at it; review it again", reloads and unticks the item, and never retries by itself.
+
 Agents with the `deliverables` capability get `create_deliverable`, `list_deliverables`, `get_deliverable` and
 `revise_deliverable`; with `action_connector_ids` on the agent, `create_deliverable` also takes `action` (a connector name) and
 stores it as the item's `action_connector_id`. Nothing they can call acts on an item.
