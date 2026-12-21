@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/j75689/cueflow/internal/connector"
 	"github.com/j75689/cueflow/internal/store"
 )
 
@@ -68,5 +69,41 @@ func TestToolServerPrefixUnique(t *testing.T) {
 	}
 	if _, code := update(notes.ID.String(), map[string]any{"name": "Notes"}); code != 200 {
 		t.Fatalf("edit Notes keeping its name: %d", code)
+	}
+}
+
+// The UI leaves names blank, and the default names of stdio servers run through npx share their
+// first 20 characters (#277): a later blank-named server gets a numbered default instead of a 400.
+func TestBlankToolServerNamesGetFreePrefixes(t *testing.T) {
+	e := setup(t)
+	create := func(name string, args ...string) (store.Connector, int) {
+		var out store.Connector
+		code := e.do("POST", "/connectors", map[string]any{"name": name, "type": "mcp_server",
+			"config": map[string]any{"transport": "stdio", "command": "npx", "args": args}}, &out)
+		return out, code
+	}
+	want := []string{
+		"MCP · npx -y @modelcontextprotocol/server-github",
+		"MCP 2 · npx -y @modelcontextprotocol/server-filesystem /a",
+		"MCP 3 · npx -y @modelcontextprotocol/server-filesystem /b",
+	}
+	prefixes := map[string]bool{}
+	for i, args := range [][]string{
+		{"-y", "@modelcontextprotocol/server-github"},
+		{"-y", "@modelcontextprotocol/server-filesystem", "/a"},
+		{"-y", "@modelcontextprotocol/server-filesystem", "/b"},
+	} {
+		c, code := create("", args...)
+		if code != 201 || c.Name != want[i] {
+			t.Fatalf("create %v: %d %q, want 201 %q", args, code, c.Name, want[i])
+		}
+		prefixes[connector.ToolPrefix(c.Name)] = true
+	}
+	if len(prefixes) != 3 {
+		t.Fatalf("prefixes %v, want 3 distinct", prefixes)
+	}
+	// A name the user typed is not renumbered.
+	if _, code := create("MCP · npx -y @modelcontextprotocol/other", "-y", "other"); code != 400 {
+		t.Fatalf("create typed colliding name: %d, want 400", code)
 	}
 }

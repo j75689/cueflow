@@ -79,7 +79,8 @@ func (s *Store) CreateConnector(ctx context.Context, name, typ string, active bo
 	if !ok {
 		return nil, store.Invalid(fmt.Sprintf("unknown connector type %q", typ))
 	}
-	if strings.TrimSpace(name) == "" {
+	unnamed := strings.TrimSpace(name) == ""
+	if unnamed {
 		name = spec.NameFor(connector.Config(settings))
 	}
 	cfg, secrets := spec.Split(settings)
@@ -92,7 +93,10 @@ func (s *Store) CreateConnector(ctx context.Context, name, typ string, active bo
 		if err != nil {
 			return nil, err
 		}
-		if err := store.ToolPrefixConflict(truncate(name, 64), uuid.Nil, tools); err != nil {
+		// A default name is numbered until its prefix is free; a name the user chose is refused.
+		if unnamed {
+			name = store.UniqueToolServerName(name, tools)
+		} else if err := store.ToolPrefixConflict(truncate(name, 64), uuid.Nil, tools); err != nil {
 			return nil, err
 		}
 	}
