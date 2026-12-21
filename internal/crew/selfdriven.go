@@ -41,7 +41,7 @@ func (c *Crew) AgentMCPServer(ctx context.Context, a *store.Agent) *mcp.Server {
 	srv := mcp.NewServer(&mcp.Implementation{Name: "cueflow", Version: version.Version}, &mcp.ServerOptions{Capabilities: mcpx.StatelessCapabilities()})
 	mcpx.KeepToolAnswers(srv)
 	add := func(name, desc string, schema map[string]any, fn func(ctx context.Context, args json.RawMessage) (string, bool)) {
-		srv.AddTool(&mcp.Tool{Name: name, Description: desc, InputSchema: schema},
+		srv.AddTool(&mcp.Tool{Name: name, Description: desc, InputSchema: schema, Meta: alwaysLoad},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				args := req.Params.Arguments
 				if len(args) == 0 {

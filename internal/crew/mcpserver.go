@@ -35,6 +35,8 @@ type mcpRun struct {
 	once   sync.Once
 	// born is when this instance learned of the run (for pruning runs it does not own).
 	born time.Time
+	// tools are the names the server serves, for the prompt (toolsNote).
+	tools []string
 }
 
 type mcpRegistry struct {
@@ -79,6 +81,11 @@ type outcomeRecord struct {
 	Text string `json:"text"`
 }
 
+// alwaysLoad asks Claude Code to load a tool up front rather than defer it behind its tool search: a
+// search that misses makes the model conclude a granted tool does not exist. CueFlow's own tools carry
+// it; a connected MCP server's tools stay deferred.
+var alwaysLoad = mcp.Meta{"anthropic/alwaysLoad": true}
+
 // newMCPRun exposes env's tools as an MCP server for the run identified by token.
 func (c *Crew) newMCPRun(ctx context.Context, env *runEnv, token string) *mcpRun {
 	run := &mcpRun{env: env, token: token, done: make(chan struct{}), born: time.Now()}
@@ -88,7 +95,12 @@ func (c *Crew) newMCPRun(ctx context.Context, env *runEnv, token string) *mcpRun
 	for _, t := range c.agentTools(ctx, env.agent) {
 		t := t
 		byName[t.name] = t
-		srv.AddTool(&mcp.Tool{Name: t.name, Description: t.description, InputSchema: t.schema},
+		run.tools = append(run.tools, t.name)
+		mt := &mcp.Tool{Name: t.name, Description: t.description, InputSchema: t.schema}
+		if !t.external {
+			mt.Meta = alwaysLoad
+		}
+		srv.AddTool(mt,
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				return run.call(ctx, c, byName, t.name, req.Params.Arguments), nil
 			})

@@ -98,7 +98,7 @@ func TestRunnerExecutesTask(t *testing.T) {
 		thread = append(thread, m.Kind+":"+m.Content)
 	}
 	joined := strings.ReplaceAll(strings.Join(thread, "\n"), `\"`, `"`)
-	for _, want := range []string{`Picked up by runner "test-box"`, "message:Reading the task.", `Refused "Bash: rm -rf /"`} {
+	for _, want := range []string{`Picked up by runner "test-box"`, "message:Reading the task.", "Prompt lists the served tools.", `Refused "Bash: rm -rf /"`} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("thread missing %q:\n%s", want, joined)
 		}

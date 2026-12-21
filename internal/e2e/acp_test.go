@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -114,6 +115,22 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
 	}
 	defer cs.Close()
+	// The prompt names exactly the tools the run's server serves (the server lists them by name).
+	if list, err := cs.ListTools(ctx, nil); err == nil {
+		var served []string
+		for _, tl := range list.Tools {
+			served = append(served, tl.Name)
+		}
+		_, rest, _ := strings.Cut(text, "Tools in this run: ")
+		listed, _, _ := strings.Cut(rest, ". ")
+		named := strings.Split(listed, ", ")
+		slices.Sort(named)
+		if slices.Equal(named, served) {
+			say("Prompt lists the served tools. ")
+		} else {
+			say(fmt.Sprintf("Prompt lists %v, the server serves %v. ", named, served))
+		}
+	}
 	call := func(name string, args map[string]any) string {
 		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: args})
 		if err != nil {
@@ -218,6 +235,7 @@ func TestExternalACPAgentRun(t *testing.T) {
 	joined := strings.Join(thread, "\n")
 	for _, want := range []string{
 		"message:Reading the task.",            // streamed agent text
+		"Prompt lists the served tools.",       // toolsNote
 		`Refused \"Bash: rm -rf /\" (execute)`, // permission policy
 		`"tool":"create_post_draft"`,           // CueFlow tool call logged by the MCP server
 		"result:Done via ACP.",

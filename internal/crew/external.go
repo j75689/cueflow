@@ -86,7 +86,7 @@ func (c *Crew) agentTools(ctx context.Context, a *store.Agent) []tool {
 			if perm == connector.PermAsk {
 				desc += " Each call needs the human's approval: calling it pauses this task until they decide."
 			}
-			out = append(out, tool{name: name, description: desc, schema: et.InputSchema, saveLarge: true,
+			out = append(out, tool{name: name, description: desc, schema: et.InputSchema, saveLarge: true, external: true,
 				run: c.externalRun(conn.ID, conn.Name, et.Name, name, perm)})
 		}
 	}

@@ -29,6 +29,13 @@ Rules for this environment:
 
 `
 
+// toolsNote names the tools run serves: a client that defers MCP tools (Claude Code) may not have
+// loaded them all, and should look one up before saying it is missing.
+func toolsNote(run *mcpRun) string {
+	return "Tools in this run: " + strings.Join(run.tools, ", ") +
+		". Your client may not have loaded them all; if one is missing, search its exact name before saying so.\n\n"
+}
+
 type runtimeOptions interface {
 	AuthMethod() string
 	AllowWeb() bool
@@ -89,7 +96,7 @@ func (c *Crew) acpLoop(ctx context.Context, task *store.Task, a *store.Agent, ru
 	if a.Has("memory") {
 		memories, _ = c.store.Memories(ctx, a.ID, "", 30)
 	}
-	prompt := acpPrompt + buildSystemPrompt(a, task, team, memories) + "\n\n---\n\n" + c.buildBrief(ctx, task)
+	prompt := acpPrompt + toolsNote(mrun) + buildSystemPrompt(a, task, team, memories) + "\n\n---\n\n" + c.buildBrief(ctx, task)
 
 	run.ConnectorID, run.Runtime = a.RuntimeConnectorID, "acp"
 	hint := ""

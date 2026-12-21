@@ -25,6 +25,9 @@ type tool struct {
 	saveLarge bool
 	// forAgent is ToolSpec.ForAgent.
 	forAgent func(ctx context.Context, d Deps, a *store.Agent) (string, map[string]any)
+	// external marks a connected MCP server's tool: unlike CueFlow's own, it is served without
+	// alwaysLoad (see alwaysLoad), so a client that defers MCP tools keeps deferring it.
+	external bool
 }
 
 // outcome is set by a terminal tool and ends the run.

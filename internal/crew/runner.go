@@ -56,7 +56,7 @@ func (c *Crew) runnerLoop(ctx context.Context, task *store.Task, a *store.Agent,
 	if a.Has("memory") {
 		memories, _ = c.store.Memories(ctx, a.ID, "", 30)
 	}
-	prompt := acpPrompt + buildSystemPrompt(a, task, team, memories) + "\n\n---\n\n" + c.buildBrief(ctx, task)
+	prompt := acpPrompt + toolsNote(mrun) + buildSystemPrompt(a, task, team, memories) + "\n\n---\n\n" + c.buildBrief(ctx, task)
 
 	timeout := runnerTimeout(pool)
 	job, err := c.store.CreateRunnerJob(ctx, store.NewRunnerJob{

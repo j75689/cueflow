@@ -1,8 +1,12 @@
 package crew
 
 import (
+	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/j75689/cueflow/internal/acpdrive"
 	"github.com/j75689/cueflow/internal/store"
@@ -30,5 +34,41 @@ func TestSystemPromptIsDomainNeutral(t *testing.T) {
 func TestPromptHoldsTheShellRule(t *testing.T) {
 	if !strings.Contains(acpPrompt, acpdrive.ShellRule) {
 		t.Fatal("acpPrompt must contain acpdrive.ShellRule verbatim")
+	}
+}
+
+// The prompt names exactly the tools the run's MCP server serves, in the order it serves them.
+func TestPromptListsServedTools(t *testing.T) {
+	ctx := context.Background()
+	a := &store.Agent{Name: "R", Capabilities: []string{"research", "planning"}}
+	run := (&Crew{}).newMCPRun(ctx, &runEnv{task: &store.Task{}, agent: a}, "tok")
+	ct, st := mcp.NewInMemoryTransports()
+	if _, err := run.server.Connect(ctx, st, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs, err := mcp.NewClient(&mcp.Implementation{Name: "c", Version: "1"}, nil).Connect(ctx, ct, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cs.Close()
+	list, err := cs.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var served []string
+	for _, tl := range list.Tools {
+		served = append(served, tl.Name)
+	}
+	note := toolsNote(run)
+	listed, _, ok := strings.Cut(strings.TrimPrefix(note, "Tools in this run: "), ". ")
+	if !ok || !slices.Contains(served, "web_search") {
+		t.Fatalf("served %v, note %q", served, note)
+	}
+	// The SDK lists tools by name; the note keeps the order they were added in.
+	slices.Sort(served)
+	got := strings.Split(listed, ", ")
+	slices.Sort(got)
+	if !slices.Equal(got, served) {
+		t.Fatalf("note lists %v, server serves %v", got, served)
 	}
 }
