@@ -15,6 +15,25 @@ server; shell and file access are refused unless the owner of the machine allows
 On Docker this needs the `agents` image ([docker.md](docker.md#image-variants)); on Cloud Run there is no agent
 CLI, so use a runner instead.
 
+**Tools.** The run's MCP server marks each of CueFlow's own tools with `_meta` `{"anthropic/alwaysLoad": true}`
+(`tools/list`), so Claude Code loads them at the start instead of deferring them behind its tool search, where a
+search that missed could make the agent conclude that a granted tool such as `web_search` does not exist. `cueflow
+mcp-bridge` passes `_meta` through unchanged, and a self-driven agent's `/mcp` gets it on every tool. Tools of a
+connected MCP server (`mcp_server` connector) get no `_meta` and stay deferred: a large server would otherwise fill
+the agent's context on every run. There is no setting for this.
+
+Every ACP run, local or on a runner, also starts with a note in the prompt:
+
+> Tools in this run: `<CueFlow's tool names>`. Tools from connected servers, unavailable if their server fails:
+> `<connector tool names>`. Your client may not have loaded them all; if one is missing, search its exact name
+> before saying so.
+
+The second sentence appears only when the agent has connected servers. If a connected server could not list its tools
+when the run started, the note names it with its tool-name prefix, for example `Notes (notes__)`: "Connected
+servers that failed to list their tools at run start, whose tools may still be served under these name prefixes:
+Notes (notes__); to find them, search the prefix." Prefixes are explained in
+[agentic-flow.md](agentic-flow.md#11b-external-tools-mcp-servers).
+
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a
 runner, inherits the host's environment without CueFlow's own settings: every `CUEFLOW_*` and `DATABASE_*`
 variable is left out, which covers the secret key, the database URLs, the admin and MCP tokens and their

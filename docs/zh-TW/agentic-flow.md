@@ -360,6 +360,28 @@ sequenceDiagram
 看起來會發文、傳訊息、刪資料或動到金流的工具會標成 *risky*，要改成允許時會再確認一次。server 之後新增的工具也套用預設值，
 所以除非是唯讀，新工具不會在沒人看的情況下執行。權限由操作者自行決定：允許的工具會在 CueFlow 審核流程之外執行。
 
+### 工具名稱與前綴
+
+tool server 的工具名稱是 `<前綴>__<工具>`。前綴取自 server 名稱：轉小寫，把連續的 `a-z 0-9 _ -` 以外的字元換成 `_`，去掉頭尾的 `_`，
+再截到 20 個字元（什麼都不剩就用 `mcp`）：名為 `Notes` 的 server 產生 `notes__search`。整個工具名稱最長 60 個字元。
+
+兩個 tool server 不能有相同的前綴，因為同一個 agent 可能同時被授權使用兩者。新增或改名時，若名稱的前綴和另一個 tool server
+（任何 agent、啟用與否）相同，會被拒絕並回 `400 invalid_argument`：
+
+```text
+tool server "Notes" already gives its tools the name prefix "notes__" (from the first 20 characters of its name); choose a name that does not reduce to "notes"
+```
+
+名稱**留空**時會自動填入（stdio 為 `MCP · <指令>`，HTTP 為 `MCP · <主機>`）。若該前綴已被使用，預設名稱會編號：
+`MCP 2 · <主機>`、`MCP 3 · <主機>`……名稱以儲存時（截到 64 個字元）的樣子檢查。
+
+CueFlow 自己的工具在 Claude Code 會標記為一開始就載入，connector 的工具則不會；見
+[external-agents.md](external-agents.md#外部-agentacp)。
+
+**升級注意。** 既有的 tool server 與它們的工具名稱不變，也沒有 migration。已經共用前綴的兩個 server 照常運作，不改名的編輯也照常；
+但對其中一個改名，或新增會衝突的 server，現在會回上面的 `400`：請改成前 20 個字元（經過上述替換後）不同的名稱。
+兩個會衝突的 server 在同一瞬間建立時，仍可能都成功；請改掉其中一個的名稱。
+
 ## 12. 端到端範例
 
 使用者在 Command 輸入：「每天早上 8 點整理 AI 新聞並寫成 Threads 草稿」。
