@@ -341,11 +341,18 @@ a runner's `org_ids` can restrict it (empty = every org).
 `Runner`:
 ```json
 {"id":"uuid","name":"mbp","labels":["claude-code","mac"],"org_ids":[],"is_active":true,"max_concurrency":1,
- "priority":0,"version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0}
+ "priority":0,"version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0,
+ "expected_version":"1.11.0","outdated":true,"version_status":"outdated"}
 ```
 `online` = polled within the last 90 s. `version` and `max_concurrency` are what the runner reports with every
 claim (its build, and `concurrency` from `runner.json` or `run --concurrency`, clamped to 1–16); they cannot be
 set here.
+
+`expected_version` is the server's own version: a runner should run the same one. `version_status` compares the
+two by semver precedence (a leading `v` and build metadata are ignored): `current`, `outdated` (older than the
+server), `newer`, or `unknown` when either is blank or not a semver version. `outdated` is true only for
+`outdated`; the dashboard shows it as a badge. Nothing is stored: after a server upgrade every runner is compared
+with the new version. An outdated runner keeps working; it is only told.
 
 `priority` (an integer from -100 to 100, default 0) decides which of several matching runners gets a job. A queued
 job goes to the highest-priority runner that could take it now: active, online, matching the job's labels and org,
@@ -375,7 +382,7 @@ the server, like labels and `is_active`.
 |---|---|---|---|
 | GET | `/runners` | | → `[Runner]` |
 | POST | `/runners/registrations` | `{labels?, org_ids?, priority?, ttl_minutes?}` | → `201 {"token":"cfreg_...","expires_at","url","command"}`. One-time token (default 1 h, max 24 h); the runner it registers gets `priority` (default 0, `400` outside -100..100); `command` is the `cueflow runner register ...` line to run on the machine |
-| PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?, priority?}` | `priority` outside -100..100 → `400` |
+| PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?, priority?}` | → `Runner`; `priority` outside -100..100 → `400` |
 | DELETE | `/runners/{id}` | | Revokes: the token stops working and its running jobs are canceled |
 | GET | `/tasks/{id}/runner-jobs` | | → jobs of the task: `id`, `status` (`queued`, `running`, `canceling`, `done`, `failed`, `canceled`, `expired`), `labels`, `label_match`, `runner_name`, timestamps |
 
@@ -383,7 +390,9 @@ the server, like labels and `is_active`.
 
 Authenticated by the runner's own token (`Authorization: Bearer cfr_...`), not by `CUEFLOW_ADMIN_TOKEN`; a
 reverse proxy that guards the admin API must let this path through. A runner speaking another protocol gets
-`426`. Tokens are stored as SHA-256 only.
+`426`. Tokens are stored as SHA-256 only. The `201` of `/register` and the `200` and `204` of `/jobs/claim` carry
+`X-CueFlow-Expected-Version: <server version>`; a runner older than that logs
+`msg="this runner is older than the server; update it"` once.
 
 | Method | Path | Notes |
 |---|---|---|
@@ -409,6 +418,14 @@ example, Google Antigravity's official ACP server (from the
 `"commands": {"custom": "/path/to/agy_acp_server.par"}, "auth_methods": {"custom": "oauth-personal"}`, with the
 agent's runner pool set to the `custom` preset. `cueflow runner status` checks the connection; revoking a runner in
 the dashboard stops it at once.
+
+**Stopping a runner.** On SIGTERM or Ctrl-C the runner stops taking work and lets the running jobs finish, each
+thread saying so, then exits 0 (at once when idle). They get `shutdown_grace` seconds in `runner.json` (or
+`CUEFLOW_RUNNER_SHUTDOWN_GRACE`, which wins; default 1200, 20 minutes, the default job timeout); then, or on a second
+signal (Ctrl-C twice), the jobs still running are canceled and reported as canceled, and the runner exits 0. `0`
+cancels them at once, as before. Under systemd set `TimeoutStopSec` to at least the grace + 60 s and
+`KillMode=mixed`: the default sends SIGTERM to every process of the unit, agents included, which would end the
+jobs at once. For containers see [runner-image.md](runner-image.md#stopping-the-runner).
 
 **Behind an access proxy.** When CueFlow sits behind a proxy that wants credentials of its own, such as
 Cloudflare Access, give the runner the headers to send. `headers` in `runner.json` are added to every request it

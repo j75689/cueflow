@@ -164,6 +164,16 @@ stops, it does the same for any job it could not clean up.
   (`init: true`, `docker run --init`). Otherwise those processes stay zombies until the container hits its pids limit
   and agents can no longer start.
 
+## Stopping the runner
+
+On SIGTERM (`docker stop`, `docker compose down`, a recreate after a pull) the runner stops taking work and lets the
+running jobs finish, for up to its shutdown grace (`shutdown_grace` in `runner.json` or
+`CUEFLOW_RUNNER_SHUTDOWN_GRACE`, in seconds, default 20 minutes). Then it cancels what is still running and exits 0;
+an idle runner exits at once. A second SIGTERM cancels the jobs at once. Give the container a stop timeout a minute
+longer than the grace (`stop_grace_period: 21m` in compose, `docker stop -t 1260`), or Docker kills it after 10
+seconds. tini passes the signal on. A derived image with an entrypoint of its own must `exec` cueflow (or forward
+signals to it), or the runner never sees the SIGTERM.
+
 ## What stays the same
 
 Images built `FROM ghcr.io/j75689/cueflow:runner` can rely on the following. A change to any of them is treated as a
