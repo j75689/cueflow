@@ -1,4 +1,4 @@
-.PHONY: all web build test test-e2e lint dev mock clean docker
+.PHONY: all web build release-binaries test test-e2e lint dev mock clean docker
 
 DIST := internal/webui/dist
 TEST_DB ?= postgres://cueflow:cueflow@localhost:55432/cueflow?sslmode=disable
@@ -15,6 +15,10 @@ web:
 build: web
 	CGO_ENABLED=0 go build -trimpath -o bin/cueflow ./cmd/cueflow
 	CGO_ENABLED=0 go build -trimpath -o bin/mock-publisher-mcp ./cmd/mock-publisher-mcp
+
+## release-binaries: the binaries and SHA256SUMS a release attaches, in dist/ (RELEASE_TAG=vX.Y.Z checks the version)
+release-binaries: web
+	scripts/build-release.sh
 
 ## test: unit tests (e2e tests are skipped without a database)
 test:
@@ -44,5 +48,5 @@ docker:
 	docker compose -f deploy/docker-compose.yml build
 
 clean:
-	rm -rf bin web/out web/.next
+	rm -rf bin dist web/out web/.next
 	find $(DIST) -mindepth 1 ! -name .gitkeep -delete
