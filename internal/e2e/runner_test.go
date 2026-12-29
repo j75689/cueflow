@@ -87,6 +87,7 @@ func TestRunnerExecutesTask(t *testing.T) {
 	if got.Status != store.TaskReview || !strings.Contains(got.Result, "bash_refused=true") {
 		t.Fatalf("task: %s %q", got.Status, got.Result)
 	}
+	e.checkFakeAgentUsage(task)
 	posts, _ := e.ds.ForTask(ctx, task.ID)
 	if len(posts) != 1 || posts[0].Status != deliverable.StatusPendingReview {
 		t.Fatalf("draft not created by the runner's agent: %+v", posts)
