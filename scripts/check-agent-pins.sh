@@ -6,6 +6,10 @@ set -euo pipefail
 
 image="${1:-cueflow:agents}"
 pins="$(dirname "$0")/../internal/connectors/acpagent/pins.txt"
+if grep -q $'\r' "$pins"; then
+  echo "pins.txt has CRLF line endings; it must use LF" >&2
+  exit 1
+fi
 
 for bin in claude-agent-acp codex-acp; do
   spec="$(grep -E "^@agentclientprotocol/$bin@" "$pins")"

@@ -45,7 +45,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && test -s /etc/ssl/certs/ca-certificates.crt
 COPY internal/connectors/acpagent/pins.txt /tmp/agent-pins.txt
-RUN specs="$(grep -E '^@agentclientprotocol/(claude-agent-acp|codex-acp)@' /tmp/agent-pins.txt)" \
+RUN if grep -q "$(printf '\r')" /tmp/agent-pins.txt; then echo "pins.txt has CRLF line endings; it must use LF" >&2; exit 1; fi \
+ && specs="$(grep -E '^@agentclientprotocol/(claude-agent-acp|codex-acp)@' /tmp/agent-pins.txt)" \
  && [ "$(echo "$specs" | wc -l)" -eq 2 ] || { echo "pins.txt: want 2 adapter specs, got: $specs" >&2; exit 1; } \
  && npm install -g --omit=dev $specs \
  && rm /tmp/agent-pins.txt \
