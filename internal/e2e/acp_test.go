@@ -179,11 +179,12 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 	call("complete_task", map[string]any{"summary": fmt.Sprintf("Done via ACP. bash_refused=%v. %s", refused, draft)})
 
 	// CueFlow cancels the session once a terminal tool was called.
+	usage := &acp.Usage{InputTokens: 11, OutputTokens: 7, TotalTokens: 18}
 	select {
 	case <-a.cancelled:
-		return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
+		return acp.PromptResponse{StopReason: acp.StopReasonCancelled, Usage: usage}, nil
 	case <-time.After(10 * time.Second):
-		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn, Usage: usage}, nil
 	}
 }
 
@@ -214,6 +215,19 @@ func (a *fakeAgent) SetSessionConfigOption(context.Context, acp.SetSessionConfig
 }
 func (a *fakeAgent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {
 	return acp.SetSessionModeResponse{}, nil
+}
+
+// checkFakeAgentUsage checks that the task's only run has what the fake agent reported at its end.
+func (e *env) checkFakeAgentUsage(task store.Task) {
+	e.t.Helper()
+	var runs []store.AgentRun
+	e.do("GET", "/tasks/"+task.ID.String()+"/runs", nil, &runs)
+	if len(runs) != 1 {
+		e.t.Fatalf("runs: %+v", runs)
+	}
+	if r := runs[0]; r.InputTokens != 11 || r.OutputTokens != 7 || r.ToolCalls != 1 || r.Model != "fake-acp-agent 1.0" {
+		e.t.Errorf("run has %d/%d tokens, %d tool calls, model %q; want 11/7, 1, fake-acp-agent 1.0", r.InputTokens, r.OutputTokens, r.ToolCalls, r.Model)
+	}
 }
 
 func TestExternalACPAgentRun(t *testing.T) {
@@ -253,6 +267,7 @@ func TestExternalACPAgentRun(t *testing.T) {
 	if got.Status != store.TaskReview || !strings.Contains(got.Result, "bash_refused=true") {
 		t.Fatalf("task: %s %q", got.Status, got.Result)
 	}
+	e.checkFakeAgentUsage(task)
 	posts, _ := e.ds.ForTask(ctx, task.ID)
 	if len(posts) != 1 || posts[0].Status != deliverable.StatusPendingReview {
 		t.Fatalf("draft not created through MCP: %+v", posts)
