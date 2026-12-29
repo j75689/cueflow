@@ -86,6 +86,38 @@ the command has to find it:
 The adapter and Gemini CLI versions are pinned in `internal/connectors/acpagent/pins.txt`; the presets and the image
 follow it.
 
+### Changing an adapter or Gemini CLI version
+
+`internal/connectors/acpagent/pins.txt` is the only place the versions live: one `<package>@<version>` per line, `#`
+comments allowed, LF line endings (CRLF is rejected). The `claude-code`, `codex` and `gemini` presets start
+`npx -y <spec>` from it, and the `agents` and `runner` images install the two adapters from it. To bump one, edit its
+line and nothing else:
+
+```text
+@agentclientprotocol/claude-agent-acp@0.120.1
+@agentclientprotocol/codex-acp@2.18.0
+@google/gemini-cli@0.74.1
+```
+
+Gemini CLI is in no image; it only follows the `gemini` preset. This page names it only at the pinned version, so
+when you bump it, update the two mentions here and in the [zh-TW page](zh-TW/runner-image.md) as well.
+
+Check it before you push:
+
+```bash
+go test ./internal/connectors/acpagent/        # pins.txt, presets, Dockerfile and docs agree
+docker build --target agents -t cueflow:agents .
+scripts/check-agent-pins.sh cueflow:agents     # the image's adapters print the pinned versions
+```
+
+`scripts/check-agent-pins.sh [image]` defaults to `cueflow:agents`; pass `cueflow:runner` for the runner image. CI
+runs the Go tests and runs the script against both images.
+
+**Upgrading.** The images now carry `claude-agent-acp` 0.120.1 (was 0.85.1) and `codex-acp` 2.18.0 (was 2.1.1), and
+the `gemini` preset uses Gemini CLI 0.74.1 (was 0.62.0). The `CLAUDE_ACP_VERSION` and `CODEX_ACP_VERSION` build
+arguments of the `agents` stage are gone, so `--build-arg CLAUDE_ACP_VERSION=...` no longer changes anything. To
+build with other versions, edit `pins.txt` and build from that source.
+
 The mapping lives in `runner.json` in the `config` volume, next to the credentials `register` saved there:
 
 ```json
