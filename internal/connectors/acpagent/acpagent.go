@@ -6,6 +6,7 @@ package acpagent
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -28,13 +29,42 @@ type preset struct {
 	authMethod string
 }
 
-// Versions pinned to what was verified; override with the Command field.
+//go:embed pins.txt
+var pinsFile string
+
+// pins maps an npm package to its pinned spec (`<package>@<version>`) in pins.txt.
+var pins = parsePins(pinsFile)
+
+// parsePins reads one npm spec per line, skipping blank lines and # comments.
+func parsePins(s string) map[string]string {
+	m := map[string]string{}
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if i := strings.LastIndex(line, "@"); i > 0 {
+			m[line[:i]] = line
+		}
+	}
+	return m
+}
+
+func pin(pkg string) string {
+	spec, ok := pins[pkg]
+	if !ok {
+		panic("acpagent: pins.txt has no " + pkg)
+	}
+	return spec
+}
+
+// Versions come from pins.txt; override with the Command field.
 var presets = map[string]preset{
-	"claude-code": {command: "npx -y @agentclientprotocol/claude-agent-acp@0.85.1", binary: "claude-agent-acp",
+	"claude-code": {command: "npx -y " + pin("@agentclientprotocol/claude-agent-acp"), binary: "claude-agent-acp",
 		keyEnv: []string{"ANTHROPIC_API_KEY"}, tokenEnv: []string{"CLAUDE_CODE_OAUTH_TOKEN"}},
-	"codex": {command: "npx -y @agentclientprotocol/codex-acp@2.1.1", binary: "codex-acp",
+	"codex": {command: "npx -y " + pin("@agentclientprotocol/codex-acp"), binary: "codex-acp",
 		keyEnv: []string{"OPENAI_API_KEY", "CODEX_API_KEY"}, authMethod: "api-key"},
-	"gemini":   {command: "npx -y @google/gemini-cli@0.62.0 --acp", keyEnv: []string{"GEMINI_API_KEY"}},
+	"gemini":   {command: "npx -y " + pin("@google/gemini-cli") + " --acp", keyEnv: []string{"GEMINI_API_KEY"}},
 	"opencode": {command: "opencode acp"},
 	"goose":    {command: "goose acp"},
 	"custom":   {},

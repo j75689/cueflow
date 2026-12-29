@@ -35,6 +35,9 @@ make test-e2e                     # full chain against PostgreSQL
 scripts/check-no-private-refs.sh  # what CI runs on the tree
 ```
 
+Changing an ACP adapter or Gemini CLI version starts in `internal/connectors/acpagent/pins.txt`; see
+[Changing an adapter or Gemini CLI version](docs/runner-image.md#changing-an-adapter-or-gemini-cli-version).
+
 CI runs the same checks plus a Docker build and a secret scan (gitleaks).
 
 ## Rules that are not negotiable

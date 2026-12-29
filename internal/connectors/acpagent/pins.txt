@@ -1,0 +1,5 @@
+# ACP adapter versions for the claude-code, codex and gemini presets, one npm spec per line.
+# The presets, the Dockerfile's agents stage and docs/runner-image.md follow this file (pins_test.go checks it).
+@agentclientprotocol/claude-agent-acp@0.120.1
+@agentclientprotocol/codex-acp@2.18.0
+@google/gemini-cli@0.74.1

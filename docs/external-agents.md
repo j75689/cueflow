@@ -15,6 +15,11 @@ server; shell and file access are refused unless the owner of the machine allows
 On Docker this needs the `agents` image ([docker.md](docker.md#image-variants)); on Cloud Run there is no agent
 CLI, so use a runner instead.
 
+**Gemini CLI.** Google [ended Gemini CLI for personal accounts](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)
+(free, AI Pro and AI Ultra) on 2026-06-18; it still works with an enterprise license or a paid API key. The `gemini`
+preset stays but is no longer tested, and with 0.74.1 it can't use CueFlow's tools: Gemini CLI loads no MCP server in a
+folder it does not trust.
+
 **Tools.** The run's MCP server marks each of CueFlow's own tools with `_meta` `{"anthropic/alwaysLoad": true}`
 (`tools/list`), so Claude Code loads them at the start instead of deferring them behind its tool search, where a
 search that missed could make the agent conclude that a granted tool such as `web_search` does not exist. `cueflow
@@ -33,6 +38,14 @@ when the run started, the note names it with its tool-name prefix, for example `
 servers that failed to list their tools at run start, whose tools may still be served under these name prefixes:
 Notes (notes__); to find them, search the prefix." Prefixes are explained in
 [agentic-flow.md](agentic-flow.md#11b-external-tools-mcp-servers).
+
+**Permissions.** CueFlow can only refuse what the agent asks about. If the agent offers a session mode named
+`default` (Claude Code, Gemini CLI), every run is put in it before the prompt, whatever `permissions.defaultMode` the
+machine sets; if the mode can't be set, the run fails. Which actions the agent asks about in that mode is still up to the
+agent: Google Antigravity 1.6.2, for example, writes files and searches the web without asking. Codex has no `default`;
+unless the machine allows the shell, it is put in `read-only`, where it asks before it edits a file or runs a command
+outside its sandbox, but still runs commands that only read inside it. OpenCode and Goose keep their own mode. An action the agent does not ask about never reaches CueFlow, so where that matters,
+also restrict it in the agent's own settings or run it in a container ([deploy/runner](../deploy/runner/README.md)).
 
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a
 runner, inherits the host's environment without CueFlow's own settings: every `CUEFLOW_*` and `DATABASE_*`

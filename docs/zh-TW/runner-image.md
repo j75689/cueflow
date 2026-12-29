@@ -47,7 +47,7 @@ USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg \
  && rm -rf /var/lib/apt/lists/*
-RUN npm install -g --omit=dev @google/gemini-cli@0.62.0 opencode-ai \
+RUN npm install -g --omit=dev @google/gemini-cli@0.74.1 opencode-ai \
  && npm cache clean --force
 USER nonroot:nonroot
 ```
@@ -75,10 +75,12 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
 | Preset | 預設指令 | 映像裡要做的事 |
 |---|---|---|
 | `claude-code`、`codex` | 映像內建的橋接器 | 不用做什麼 |
-| `gemini` | `npx -y @google/gemini-cli@0.62.0 --acp`（每次重啟都要重新下載） | 安裝 `@google/gemini-cli`，並把指令對應到 `gemini --acp` |
+| `gemini` | `npx -y @google/gemini-cli@0.74.1 --acp`（每次重啟都要重新下載） | 安裝 `@google/gemini-cli@0.74.1`，並把指令對應到 `gemini --acp` |
 | `opencode` | `opencode acp` | 安裝 `opencode-ai`；預設指令會在 `PATH` 上找到它 |
 | `goose` | `goose acp` | 從 Goose 的 release 下載 `goose` 執行檔，放進 `/usr/local/bin` |
 | `custom` | 無 | 對應一個指令（任何 ACP server 都可以） |
+
+橋接器和 Gemini CLI 的版本固定在 `internal/connectors/acpagent/pins.txt`，preset 和映像都跟著它。
 
 對應寫在 `config` volume 裡的 `runner.json`，跟 `register` 存下的憑證放在一起：
 
@@ -109,11 +111,38 @@ docker compose up -d --force-recreate
 
 憑證跟 Claude token 一樣放在 `.env`：
 
-- Gemini CLI：`GEMINI_API_KEY`。
+- Gemini CLI：`GEMINI_API_KEY`，需付費方案（[不再測試](external-agents.md#外部-agentacp)）。
 - OpenCode：對應 provider 的金鑰，例如 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY`。
 - Goose：對應 provider 的金鑰，加上 `GOOSE_PROVIDER` 和 `GOOSE_MODEL`。
 
 每個 agent 程序都會繼承容器的環境變數（`CUEFLOW_*` 除外），再加上 `runner.json` 裡的 `env` 和 `CUEFLOW_RUNNER_JOB`（見[任務留下的程序](#任務留下的程序)）。最後，在 pool 的 connector 設定對應的 `preset` 與標籤。
+
+### 更改橋接器或 Gemini CLI 的版本
+
+版本只記在 `internal/connectors/acpagent/pins.txt` 一個地方：每行一個 `<套件>@<版本>`，可以用 `#` 寫註解，換行必須是 LF（CRLF 會被拒絕）。`claude-code`、`codex`、`gemini` 這幾個 preset 會依它執行 `npx -y <spec>`，`agents` 和 `runner` 映像也依它安裝兩個橋接器。要升級某一個，改它那一行就好。
+
+Gemini CLI 不在任何映像裡，只跟著 `gemini` preset 走。升級它時，本頁和[英文頁](../runner-image.md)提到版本的地方也要全部一起改；漏改的話，下面的 Go 測試會失敗。
+
+推送前先檢查：
+
+```bash
+go test ./internal/connectors/acpagent/        # pins.txt、preset、Dockerfile 和文件是否一致
+docker build --target agents -t cueflow:agents .
+scripts/check-agent-pins.sh cueflow:agents     # 映像裡的橋接器印出的版本是否就是固定的版本
+```
+
+`scripts/check-agent-pins.sh [映像]` 預設檢查 `cueflow:agents`；要檢查 Runner 映像就傳入 `cueflow:runner`。CI 會跑這些 Go 測試，並對兩個映像各跑一次這個指令稿。
+
+新版本也可能改變 agent 會向 CueFlow 詢問哪些動作。`TestRealAgentsAskCueFlow` 用真的橋接器配假的模型執行，不需要帳號，檢查 CueFlow 的工具能用，而 shell 和改檔案會被拒絕。CI 會跑，也可以自己跑：
+
+```bash
+npm install -g $(grep '^@agentclientprotocol/' internal/connectors/acpagent/pins.txt)
+CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgentsAskCueFlow ./internal/e2e/
+```
+
+`PATH` 上找不到的 agent 會跳過。Google Antigravity 也在測試範圍內，版本寫在 `.github/workflows/ci.yml`。
+
+**升級注意。** 映像現在內建 `claude-agent-acp` 0.120.1（原為 0.85.1）和 `codex-acp` 2.18.0（原為 2.1.1），`gemini` preset 使用 Gemini CLI 0.74.1（原為 0.62.0）。`agents` 階段的 `CLAUDE_ACP_VERSION` 和 `CODEX_ACP_VERSION` build 參數已移除，所以 `--build-arg CLAUDE_ACP_VERSION=...` 不會再有任何作用。想用其他版本 build，請改 `pins.txt`，再用那份原始碼 build。
 
 ## 憑證與工作目錄
 
