@@ -216,6 +216,8 @@ type Result struct {
 	TimedOut bool
 	// Canceled means ctx ended before the agent finished.
 	Canceled bool
+	// Killed means the prompt failed because a signal from outside ended the agent process.
+	Killed bool
 }
 
 // Run drives the agent to completion, cancellation or timeout. It always returns a Result.
@@ -355,6 +357,15 @@ wait:
 	case res.TimedOut:
 	case r.err != nil:
 		fail("ACP prompt", r.err)
+		select {
+		case <-proc.Conn.Done(): // the agent closed its output: give it a moment to exit and say why
+			select {
+			case <-proc.Exited():
+			case <-time.After(2 * time.Second):
+			}
+		default:
+		}
+		res.Killed = proc.Signaled()
 	}
 	return res
 }

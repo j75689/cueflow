@@ -3,6 +3,12 @@
 // result.
 package runnerapi
 
+import (
+	"strings"
+
+	"golang.org/x/mod/semver"
+)
+
 // ProtocolVersion is bumped on incompatible changes; the server answers 426 to older runners.
 const ProtocolVersion = 1
 
@@ -16,6 +22,48 @@ const ClaimWait = 25 // seconds
 // the server answers at once: a request held open is what Cloud Run bills, and a runner that long-polled kept
 // the service billed around the clock. A job is picked up at most this much later.
 const DefaultPollInterval = 20 // seconds
+
+// ExpectedVersionHeader carries the server's version on register and claim answers, so a runner can tell it
+// is out of date without a protocol change; runners that do not know it ignore it.
+const ExpectedVersionHeader = "X-CueFlow-Expected-Version"
+
+// CodeRunnerRevoked is the error code of the 401 a revoked or disabled runner gets; the runner then stops its
+// agents. Servers before it sent "unauthorized", also when they only failed to look the token up, so a runner
+// must not stop work on that.
+const CodeRunnerRevoked = "runner_revoked"
+
+// VersionStatus is how a runner's version compares with the one the server expects.
+type VersionStatus string
+
+const (
+	VersionCurrent  VersionStatus = "current"
+	VersionOutdated VersionStatus = "outdated"
+	VersionNewer    VersionStatus = "newer"
+	// VersionUnknown is a blank or unparsable version on either side: never reported as outdated.
+	VersionUnknown VersionStatus = "unknown"
+)
+
+// CompareVersion compares a runner's version with the expected one by semver precedence ("1.2.3" and "v1.2.3"
+// are the same; build metadata is ignored).
+func CompareVersion(runner, expected string) VersionStatus {
+	canon := func(v string) string {
+		if v = strings.TrimSpace(v); v != "" && !strings.HasPrefix(v, "v") {
+			v = "v" + v
+		}
+		return v
+	}
+	r, e := canon(runner), canon(expected)
+	if !semver.IsValid(r) || !semver.IsValid(e) {
+		return VersionUnknown
+	}
+	switch c := semver.Compare(r, e); {
+	case c < 0:
+		return VersionOutdated
+	case c > 0:
+		return VersionNewer
+	}
+	return VersionCurrent
+}
 
 type RegisterRequest struct {
 	Token       string   `json:"token"`

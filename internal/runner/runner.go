@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -78,6 +79,34 @@ type Config struct {
 	// them and wins for a name set in both. The values are secrets: never logged or shown, and never given to
 	// agents, whose tool server calls go through a loopback proxy that adds them (see mcpProxy).
 	Headers map[string]string `json:"headers,omitempty"`
+	// ShutdownGrace is how many seconds running jobs get to finish once the runner is told to stop (SIGTERM or
+	// Ctrl-C) before they are canceled; it takes no new work in the meantime (default DefaultShutdownGrace). A
+	// second signal cancels them at once; 0 cancels them at once on the first. CUEFLOW_RUNNER_SHUTDOWN_GRACE
+	// overrides it.
+	ShutdownGrace *int `json:"shutdown_grace,omitempty"`
+
+	// expected is told the version the server expects, from the answers that carry it.
+	expected func(version string)
+}
+
+// DefaultShutdownGrace is the crew's default runner job timeout: a job started just before the signal can
+// still finish.
+const DefaultShutdownGrace = 20 * time.Minute
+
+// maxShutdownGrace is the most seconds a time.Duration holds; more would wrap around to a negative grace.
+const maxShutdownGrace = math.MaxInt64 / int64(time.Second)
+
+// validShutdownGrace reports whether n seconds is a grace shutdownGrace can turn into a Duration.
+func validShutdownGrace(n int) bool {
+	return n >= 0 && int64(n) <= maxShutdownGrace
+}
+
+// shutdownGrace is how long running jobs may take to finish once the runner is told to stop.
+func (c *Config) shutdownGrace() time.Duration {
+	if c.ShutdownGrace == nil {
+		return DefaultShutdownGrace
+	}
+	return time.Duration(*c.ShutdownGrace) * time.Second
 }
 
 // pollEvery is the wait between empty claims; 0 means long polling.
@@ -119,6 +148,9 @@ func LoadConfig(path string) (*Config, error) {
 	if c.Concurrency < 1 {
 		c.Concurrency = 1
 	}
+	if c.ShutdownGrace != nil && !validShutdownGrace(*c.ShutdownGrace) {
+		return nil, fmt.Errorf("%s: shutdown_grace %d: want a number of seconds up to %d (0 cancels jobs at once)", path, *c.ShutdownGrace, maxShutdownGrace)
+	}
 	// For a container, where the setting belongs next to the rest of its definition rather than in a
 	// file the registration wrote.
 	if v := os.Getenv("CUEFLOW_RUNNER_ALLOW_SHELL"); v != "" {
@@ -134,6 +166,13 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("CUEFLOW_RUNNER_POLL_INTERVAL=%q: want a number of seconds (0 long-polls)", v)
 		}
 		c.PollInterval = &n
+	}
+	if v := os.Getenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || !validShutdownGrace(n) {
+			return nil, fmt.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q: want a number of seconds up to %d (0 cancels jobs at once)", v, maxShutdownGrace)
+		}
+		c.ShutdownGrace = &n
 	}
 	file := make([]headerlines.Header, 0, len(c.Headers))
 	for name, value := range c.Headers {
@@ -269,7 +308,8 @@ func register(args []string, version string) error {
 	req := runnerapi.RegisterRequest{Token: *token, Name: *name, Version: version, Protocol: runnerapi.ProtocolVersion,
 		Platform: runtime.GOOS + "/" + runtime.GOARCH, Labels: splitList(*labels), Concurrency: *conc}
 	var resp runnerapi.RegisterResponse
-	c := &Config{URL: strings.TrimRight(*url, "/"), Headers: sent}
+	expected := ""
+	c := &Config{URL: strings.TrimRight(*url, "/"), Headers: sent, expected: func(v string) { expected = v }}
 	if err := c.post(context.Background(), "/register", req, &resp, false); err != nil {
 		return err
 	}
@@ -281,6 +321,9 @@ func register(args []string, version string) error {
 	}
 	fmt.Printf("Registered runner %q (labels: %s). Credentials saved to %s.\nStart it with: cueflow runner run\n",
 		resp.Name, strings.Join(resp.Labels, ", "), *cfgPath)
+	if runnerapi.CompareVersion(version, expected) == runnerapi.VersionOutdated {
+		fmt.Printf("This runner (v%s) is older than the server (v%s); update it.\n", version, expected)
+	}
 	return nil
 }
 
@@ -305,6 +348,11 @@ func status(args []string) error {
 		fmt.Printf("polling every %s\n", every)
 	} else {
 		fmt.Println("long polling (the server is kept busy while it waits)")
+	}
+	if grace := c.shutdownGrace(); grace > 0 {
+		fmt.Printf("shutdown grace %s\n", grace)
+	} else {
+		fmt.Println("shutdown: jobs are canceled at once")
 	}
 	if len(c.Headers) > 0 {
 		fmt.Printf("headers: %s (values hidden)\n", strings.Join(slices.Sorted(maps.Keys(c.Headers)), ", "))
@@ -343,10 +391,42 @@ func run(args []string, version string) error {
 	}
 	c.Version = version
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// Jobs do not end with the signal: they get the shutdown grace to finish, while no new work is claimed.
+	claims, stopClaims := context.WithCancel(context.Background())
+	defer stopClaims()
+	jobs, cancelJobs := context.WithCancel(context.Background())
+	defer cancelJobs()
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		drainOnSignal(sigs, c.shutdownGrace(), stopClaims, cancelJobs, logger)
+		signal.Stop(sigs) // after the second signal, one more stops the process at once
+	}()
 	logger.Info("runner started", "name", c.Name, "server", c.URL, "concurrency", c.Concurrency)
-	return New(c, logger).Loop(ctx)
+	return New(c, logger).Loop(claims, jobs)
+}
+
+// drainOnSignal stops claiming on the first signal, then cancels the running jobs when grace has passed or on
+// a second signal. It returns on the second signal, so that canceled jobs can report it before a further signal
+// stops the process at once.
+func drainOnSignal(sigs <-chan os.Signal, grace time.Duration, stopClaims, cancelJobs func(), log *slog.Logger) {
+	<-sigs
+	stopClaims()
+	second := false
+	if grace > 0 {
+		log.Info("stopping: no new work; running jobs may finish (signal again to cancel them)", "grace", grace)
+		select {
+		case <-sigs:
+			second = true
+			log.Info("stopping now: canceling running jobs")
+		case <-time.After(grace):
+			log.Info("shutdown grace is over: canceling running jobs", "grace", grace)
+		}
+	}
+	cancelJobs()
+	if !second {
+		<-sigs
+	}
 }
 
 func splitList(s string) []string {
@@ -362,9 +442,18 @@ func splitList(s string) []string {
 // --- HTTP ---
 
 // fatalError means retrying is pointless: the token was revoked or the protocol is too old.
-type fatalError struct{ msg string }
+type fatalError struct {
+	msg     string
+	revoked bool // CueFlow itself says so (CodeRunnerRevoked); any other refusal may pass
+}
 
 func (e *fatalError) Error() string { return e.msg }
+
+// revoked reports whether err is CueFlow saying that the runner was revoked or disabled.
+func revoked(err error) bool {
+	var fatal *fatalError
+	return errors.As(err, &fatal) && fatal.revoked
+}
 
 var errNoContent = errors.New("no content")
 
@@ -412,6 +501,9 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if v := resp.Header.Get(runnerapi.ExpectedVersionHeader); v != "" && c.expected != nil {
+		c.expected(v) // the server sets it only on answers that accepted the runner
+	}
 	switch {
 	case resp.StatusCode == http.StatusNoContent:
 		return errNoContent
@@ -423,6 +515,7 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	}
 	var e struct {
 		Error struct {
+			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -439,7 +532,7 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	// like a refused token will not get better by retrying.
 	refused := resp.StatusCode == http.StatusUnauthorized || resp.Header.Get("Location") != ""
 	if (refused && auth) || resp.StatusCode == http.StatusUpgradeRequired {
-		return &fatalError{err.Error()}
+		return &fatalError{msg: err.Error(), revoked: resp.StatusCode == http.StatusUnauthorized && e.Error.Code == runnerapi.CodeRunnerRevoked}
 	}
 	return err
 }
@@ -452,16 +545,28 @@ type Runner struct {
 	proxy *mcpProxy // set while Loop runs, when cfg has headers
 	mu    sync.Mutex
 	jobs  map[string]bool // ids of the jobs whose processes may still be running (see sweep)
+	warn  sync.Once       // the outdated warning
 }
 
 // New returns a runner for cfg (used by `cueflow runner run` and tests).
 func New(cfg *Config, log *slog.Logger) *Runner {
-	return &Runner{cfg: cfg, log: log, jobs: map[string]bool{}}
+	r := &Runner{cfg: cfg, log: log, jobs: map[string]bool{}}
+	cfg.expected = r.expect
+	return r
 }
 
-// Loop claims and runs jobs until ctx ends, then waits for running jobs to wind down and stops whatever they
-// left behind.
-func (r *Runner) Loop(ctx context.Context) error {
+// expect warns, once, when the server expects a newer version than this runner's.
+func (r *Runner) expect(version string) {
+	if runnerapi.CompareVersion(r.cfg.Version, version) == runnerapi.VersionOutdated {
+		r.warn.Do(func() {
+			r.log.Warn("this runner is older than the server; update it", "version", r.cfg.Version, "expected", version)
+		})
+	}
+}
+
+// Loop claims and runs jobs until claims ends, then waits for running jobs to finish and stops whatever they
+// left behind. Jobs run under jobs: ending it cancels them.
+func (r *Runner) Loop(claims, jobs context.Context) error {
 	defer func() { r.sweep(r.started()...) }() // last: after the jobs below wound down
 	if len(r.cfg.Headers) > 0 {
 		p, err := startMCPProxy(r.cfg, r.log)
@@ -474,6 +579,11 @@ func (r *Runner) Loop(ctx context.Context) error {
 	slots := make(chan struct{}, r.cfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer func() {
+		if n := len(slots); n > 0 && claims.Err() != nil {
+			r.log.Info("draining: waiting for running jobs to finish", "jobs", n, "grace", r.cfg.shutdownGrace())
+		}
+	}()
 	backoff := time.Second
 	every := r.cfg.pollEvery()
 	claim := runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Version: r.cfg.Version, Concurrency: r.cfg.Concurrency}
@@ -483,19 +593,19 @@ func (r *Runner) Loop(ctx context.Context) error {
 	}
 	for {
 		select {
-		case <-ctx.Done():
+		case <-claims.Done():
 			return nil
 		case slots <- struct{}{}:
 		}
 		var job runnerapi.Job
-		err := r.cfg.post(ctx, "/jobs/claim", claim, &job, true)
+		err := r.cfg.post(claims, "/jobs/claim", claim, &job, true)
 		if err != nil {
 			<-slots
 			if errors.Is(err, errNoContent) {
 				backoff = time.Second
 				if every > 0 {
 					select {
-					case <-ctx.Done():
+					case <-claims.Done():
 						return nil
 					case <-time.After(every):
 					}
@@ -506,12 +616,12 @@ func (r *Runner) Loop(ctx context.Context) error {
 			if errors.As(err, &fatal) {
 				return fatal
 			}
-			if ctx.Err() != nil {
+			if claims.Err() != nil {
 				return nil
 			}
 			r.log.Warn("claim failed", "err", err, "retry_in", backoff)
 			select {
-			case <-ctx.Done():
+			case <-claims.Done():
 				return nil
 			case <-time.After(backoff):
 			}
@@ -523,7 +633,7 @@ func (r *Runner) Loop(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			r.runJob(ctx, job)
+			r.runJob(claims, jobs, job)
 		}()
 	}
 }
@@ -552,21 +662,46 @@ func (s *sink) drain() []runnerapi.Event {
 	return out
 }
 
-func (r *Runner) runJob(ctx context.Context, job runnerapi.Job) {
+// executeJob is (*Runner).execute; tests replace it.
+var executeJob = (*Runner).execute
+
+// runJob runs job under jobs; when claims ends first (the runner is stopping), the job is told in its thread
+// that it is being finished before the runner stops.
+func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 	log := r.log.With("job", job.ID, "task", job.Title)
 	log.Info("job claimed", "preset", job.Preset)
-	jobCtx, cancel := context.WithCancel(ctx)
+	jobCtx, cancel := context.WithCancel(jobs)
 	defer cancel()
 
 	sk := &sink{}
-	done := make(chan struct{})
+	done, noticed := make(chan struct{}), make(chan struct{})
 	go r.report(jobCtx, cancel, job.ID, sk, done)
+	go func() {
+		defer close(noticed)
+		select {
+		case <-claims.Done():
+			if grace := r.cfg.shutdownGrace(); grace > 0 {
+				sk.System(context.Background(), fmt.Sprintf("Runner %s is shutting down: it takes no new work and finishes this job first (up to %s).", r.cfg.Name, grace))
+			}
+		case <-done:
+		}
+	}()
 
-	res := r.execute(jobCtx, job, sk)
+	res := executeJob(r, jobCtx, job, sk)
 	r.sweep(job.ID)
 	close(done)
-	// Final flush and completion use their own context: ctx may already be canceled by Ctrl-C.
-	fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	<-noticed // a shutdown notice is in sk before the final flush
+	shutdown := res.Canceled && jobs.Err() != nil
+	if res.Killed && !res.Canceled && stopping(claims) {
+		// A service manager that signals the whole process tree (systemd's default KillMode=control-group)
+		// ended the agent along with the runner: the job was canceled by the shutdown, it did not fail.
+		res.Canceled, res.Err, shutdown = true, nil, true
+	}
+	if shutdown {
+		sk.System(context.Background(), fmt.Sprintf("Runner %s shut down before this job finished, so the job was canceled.", r.cfg.Name))
+	}
+	// Final flush and completion use their own context: jobs may already be canceled by the shutdown.
+	fctx, fcancel := context.WithTimeout(context.WithoutCancel(jobs), 30*time.Second)
 	defer fcancel()
 	r.sendEvents(fctx, job.ID, sk.drain())
 
@@ -585,13 +720,24 @@ func (r *Runner) runJob(ctx context.Context, job runnerapi.Job) {
 		if err == nil {
 			break
 		}
-		if attempt == 2 {
+		if attempt == 2 || revoked(err) {
 			log.Error("could not report completion", "err", err)
-		} else {
-			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
+			break
 		}
+		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 	}
 	log.Info("job finished", "stop", req.StopReason, "error", req.Error)
+}
+
+// stopping reports whether the runner is stopping, waiting a moment for claims to end: a signal sent to the whole
+// process tree may reach the agent just before the runner.
+func stopping(claims context.Context) bool {
+	select {
+	case <-claims.Done():
+		return true
+	case <-time.After(time.Second):
+		return false
+	}
 }
 
 func (r *Runner) execute(ctx context.Context, job runnerapi.Job, sk *sink) acpdrive.Result {
@@ -752,14 +898,15 @@ func (r *Runner) report(ctx context.Context, cancel context.CancelFunc, id strin
 }
 
 // sendEvents posts events (an empty list is a heartbeat) and reports whether the server wants the
-// job stopped. Events that could not be sent are not retried: the thread is a log, not a ledger.
+// job stopped, which it also does by refusing the token of a revoked runner. Events that could not be
+// sent are not retried: the thread is a log, not a ledger.
 func (r *Runner) sendEvents(ctx context.Context, id string, events []runnerapi.Event) (cancel bool) {
 	var st runnerapi.JobStatus
 	if err := r.cfg.post(ctx, "/jobs/"+id+"/events", runnerapi.EventsRequest{Events: events}, &st, true); err != nil {
 		if ctx.Err() == nil {
 			r.log.Warn("report failed", "job", id, "err", err)
 		}
-		return false
+		return revoked(err)
 	}
 	return st.Cancel
 }

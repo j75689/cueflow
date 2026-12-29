@@ -115,17 +115,29 @@ export default function RunnersPage() {
                         />
                         <span className="truncate text-sm font-medium text-fg">{r.name}</span>
                         {!r.online && <Pill className="bg-subtle text-fg-3">Offline</Pill>}
-                      </div>
-                      <div className="mt-0.5 ml-[18px] text-xs text-fg-4 tabular-nums">
-                        <span className="whitespace-nowrap">{r.platform || "unknown platform"}</span>
-                        {r.version && (
-                          <>
-                            <Sep />
-                            <span className="whitespace-nowrap">v{r.version}</span>
-                          </>
+                        {r.outdated && (
+                          <span title={`Expected v${r.expected_version}`}>
+                            <Pill className="bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                              Outdated
+                            </Pill>
+                          </span>
                         )}
-                        <Sep />
-                        <span className="whitespace-nowrap" title={fmtTime(r.last_seen_at)}>
+                      </div>
+                      {/* Wraps between its parts rather than running into the Labels column; a part too long for a line is cut. */}
+                      <div className="mt-0.5 ml-[18px] flex flex-wrap text-xs text-fg-4 tabular-nums">
+                        <span className="max-w-full truncate">{r.platform || "unknown platform"}</span>
+                        {r.version_status === "unknown" ? (
+                          <span className="max-w-full truncate" title={r.version || undefined}>
+                            <Sep />
+                            unknown version
+                          </span>
+                        ) : (
+                          <span className="max-w-full truncate" title={`v${r.version}`}>
+                            <Sep />v{r.version}
+                          </span>
+                        )}
+                        <span className="max-w-full truncate" title={fmtTime(r.last_seen_at)}>
+                          <Sep />
                           {r.last_seen_at ? `seen ${fmtRelative(r.last_seen_at)}` : "never seen"}
                         </span>
                       </div>

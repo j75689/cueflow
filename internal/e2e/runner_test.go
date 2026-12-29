@@ -11,8 +11,10 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -22,6 +24,7 @@ import (
 	"github.com/j75689/cueflow/internal/runner"
 	"github.com/j75689/cueflow/internal/runnerapi"
 	"github.com/j75689/cueflow/internal/store"
+	"github.com/j75689/cueflow/internal/version"
 )
 
 // A task whose agent uses a runner_pool runtime is worked by a registered runner: the server queues
@@ -76,7 +79,7 @@ func TestRunnerExecutesTask(t *testing.T) {
 
 	loopDone := make(chan error, 1)
 	go func() {
-		loopDone <- runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx)
+		loopDone <- runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx)
 	}()
 
 	var task store.Task
@@ -286,7 +289,7 @@ func TestRunnerBehindAccessProxy(t *testing.T) {
 	cfg.Env = map[string]string{"CUEFLOW_FAKE_ACP": "1", "FAKE_ACP_FORBID": secret}
 	every := 1
 	cfg.PollInterval = &every
-	go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx) }()
+	go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx) }()
 
 	var task store.Task
 	e.do("POST", "/tasks", map[string]any{"title": "Write about ACP", "assignee_agent_id": agent.ID}, &task)
@@ -381,6 +384,108 @@ func TestRunnerReportsVersionAndConcurrency(t *testing.T) {
 	}
 	if patched.Name != "renamed" || patched.MaxConcurrency != 1 {
 		t.Fatalf("PATCH must not set max_concurrency: %+v", patched)
+	}
+}
+
+// The Runners API shows how each runner's version compares with the server's, and the register and claim
+// answers that accept a runner tell it the version the server expects; a 426 does not.
+func TestRunnersVersionStatus(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	want := map[string]runnerapi.VersionStatus{
+		"old": runnerapi.VersionOutdated, "same": runnerapi.VersionCurrent, "blank": runnerapi.VersionUnknown,
+		"garbage": runnerapi.VersionUnknown, "future": runnerapi.VersionNewer,
+	}
+	versions := map[string]string{"old": "0.1.0", "same": version.Version, "blank": "", "garbage": "garbage", "future": "99.0.0"}
+	var oldID uuid.UUID
+	var oldToken string
+	for name, v := range versions {
+		tok, _, err := e.store.CreateRegistration(ctx, nil, nil, 0, time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, token, err := e.store.RegisterRunner(ctx, tok, name, v, "linux/amd64", nil, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name == "old" {
+			oldID, oldToken = r.ID, token
+		}
+	}
+	type view struct {
+		Name            string                  `json:"name"`
+		Version         string                  `json:"version"`
+		ExpectedVersion string                  `json:"expected_version"`
+		Outdated        bool                    `json:"outdated"`
+		VersionStatus   runnerapi.VersionStatus `json:"version_status"`
+	}
+	var runners []view
+	if code := e.do("GET", "/runners", nil, &runners); code != 200 || len(runners) != len(want) {
+		t.Fatalf("runners: %d %+v", code, runners)
+	}
+	for _, r := range runners {
+		if r.VersionStatus != want[r.Name] || r.Outdated != (want[r.Name] == runnerapi.VersionOutdated) || r.ExpectedVersion != version.Version {
+			t.Errorf("%s (version %q): %+v, want status %s against %s", r.Name, r.Version, r, want[r.Name], version.Version)
+		}
+	}
+	var patched view
+	if code := e.do("PATCH", "/runners/"+oldID.String(), map[string]any{"name": "old-renamed"}, &patched); code != 200 {
+		t.Fatalf("patch: %d", code)
+	}
+	if patched.Name != "old-renamed" || !patched.Outdated || patched.VersionStatus != runnerapi.VersionOutdated || patched.ExpectedVersion != version.Version {
+		t.Fatalf("PATCH answer: %+v", patched)
+	}
+
+	post := func(path, token string, body any) *http.Response {
+		t.Helper()
+		raw, _ := json.Marshal(body)
+		hr, _ := http.NewRequest(http.MethodPost, e.api.URL+runnerapi.BasePath+path, bytes.NewReader(raw))
+		if token != "" {
+			hr.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(hr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		return resp
+	}
+	now := 0
+	if resp := post("/jobs/claim", oldToken, runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &now}); resp.StatusCode != http.StatusNoContent ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != version.Version {
+		t.Fatalf("claim: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
+	}
+	org, _ := e.store.DefaultOrg(ctx)
+	var agent store.Agent
+	e.do("POST", "/agents", map[string]any{"name": "A", "slug": "a", "capabilities": []string{"post_deliverables"}}, &agent)
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, &task)
+	if _, err := e.store.CreateRunnerJob(ctx, store.NewRunnerJob{OrgID: org.ID, TaskID: task.ID, Payload: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if resp := post("/jobs/claim", oldToken, runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &now}); resp.StatusCode != http.StatusOK ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != version.Version {
+		t.Fatalf("claim with a job: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
+	}
+	if resp := post("/jobs/claim", oldToken, runnerapi.ClaimRequest{Protocol: 0, Wait: &now}); resp.StatusCode != http.StatusUpgradeRequired ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != "" {
+		t.Fatalf("old protocol claim: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
+	}
+	if resp := post("/jobs/claim", "nope", runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &now}); resp.StatusCode != http.StatusUnauthorized ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != "" {
+		t.Fatalf("unauthorized claim: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
+	}
+	tok, _, err := e.store.CreateRegistration(ctx, nil, nil, 0, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp := post("/register", "", runnerapi.RegisterRequest{Token: tok, Name: "new", Protocol: 0}); resp.StatusCode != http.StatusUpgradeRequired ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != "" {
+		t.Fatalf("old protocol register: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
+	}
+	if resp := post("/register", "", runnerapi.RegisterRequest{Token: tok, Name: "new", Protocol: runnerapi.ProtocolVersion}); resp.StatusCode != http.StatusCreated ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != version.Version {
+		t.Fatalf("register: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
 	}
 }
 
@@ -548,5 +653,61 @@ func TestRunnerPriority(t *testing.T) {
 	}
 	if _, code := register(map[string]any{"priority": 101}); code != http.StatusBadRequest {
 		t.Fatalf("registration with priority 101: %d, want 400", code)
+	}
+}
+
+// systemd's default KillMode=control-group signals the agents together with the runner. The runner then drains,
+// but its agent is gone: the job ends canceled, as it did before the drain, not failed and retried.
+func TestRunnerStoppedWithItsAgents(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	agent, cfg := runnerAgent(t, e)
+	pidFile := t.TempDir() + "/agent.pid"
+	cfg.Env["CUEFLOW_FAKE_ACP_DELAY"] = "20s"
+	cfg.Env["CUEFLOW_FAKE_ACP_PIDFILE"] = pidFile
+	claims, stopClaims := context.WithCancel(ctx)
+	jobs_, cancelJobs := context.WithCancel(ctx)
+	defer stopClaims()
+	defer cancelJobs()
+	loopDone := make(chan error, 1)
+	go func() {
+		loopDone <- runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(claims, jobs_)
+	}()
+
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Write about ACP", "assignee_agent_id": agent.ID}, &task)
+	crewDone := make(chan error, 1)
+	go func() { crewDone <- e.crew.HandleCrew(ctx) }()
+	pid := 0
+	for deadline := time.Now().Add(15 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		raw, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(string(raw))
+	}
+	if pid == 0 {
+		t.Fatal("the agent did not start")
+	}
+	time.Sleep(time.Second) // the agent is in its prompt
+	stopClaims()            // the runner's first SIGTERM
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-loopDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Loop did not return")
+	}
+	select {
+	case <-crewDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the delivery did not return")
+	}
+
+	runs, _ := e.store.ListAgentRuns(ctx, task.ID)
+	var js []store.RunnerJob
+	e.do("GET", "/tasks/"+task.ID.String()+"/runner-jobs", nil, &js)
+	thread := threadText(t, e, task.ID.String())
+	if len(runs) != 1 || runs[0].Status != "CANCELED" || len(js) != 1 || js[0].Status != store.JobCanceled ||
+		!strings.Contains(thread, "Runner box shut down before this job finished") {
+		t.Fatalf("runs %+v, jobs %+v:\n%s", runs, js, thread)
 	}
 }

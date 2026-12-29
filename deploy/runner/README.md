@@ -27,6 +27,17 @@ Your own `gh` / Claude / SSH logins on the host stay out of reach.
 5. Under **Connectors** add a **Runner pool** (label `claude-code`) and give the agent that runtime. Stop any other
    runner that is registered for the same pool, or they will share the tasks.
 
+## Stopping and updating
+
+`docker compose stop`, `docker compose down` and `docker compose up -d` after a `pull` let the jobs that are running
+finish first: the runner takes no new work, exits once they are done (at once when idle) and is then replaced. That
+can take up to 20 minutes, the runner's shutdown grace, after which the jobs still running are canceled. To stop
+sooner, run `docker compose kill -s TERM runner` while it waits: a second signal cancels the jobs now and reports
+them as canceled (a third signal kills it outright). Avoid `docker compose stop -t 0`: it kills the runner outright, so nothing is reported and the jobs
+fail as "runner stopped responding" two minutes later and are retried. `CUEFLOW_RUNNER_SHUTDOWN_GRACE` in `.env`
+sets the grace in seconds (`0` cancels jobs at once); keep `stop_grace_period` in `docker-compose.yml` a minute
+longer.
+
 ## Behind Cloudflare Access
 
 If CueFlow is behind Cloudflare Access (or another proxy that wants its own credentials), create a service token

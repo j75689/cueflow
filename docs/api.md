@@ -341,11 +341,18 @@ a runner's `org_ids` can restrict it (empty = every org).
 `Runner`:
 ```json
 {"id":"uuid","name":"mbp","labels":["claude-code","mac"],"org_ids":[],"is_active":true,"max_concurrency":1,
- "priority":0,"version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0}
+ "priority":0,"version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0,
+ "expected_version":"1.11.0","outdated":true,"version_status":"outdated"}
 ```
 `online` = polled within the last 90 s. `version` and `max_concurrency` are what the runner reports with every
 claim (its build, and `concurrency` from `runner.json` or `run --concurrency`, clamped to 1–16); they cannot be
 set here.
+
+`expected_version` is the server's own version: a runner should run the same one. `version_status` compares the
+two by semver precedence (a leading `v` and build metadata are ignored): `current`, `outdated` (older than the
+server), `newer`, or `unknown` when either is blank or not a semver version. `outdated` is true only for
+`outdated`; the dashboard shows it as a badge. Nothing is stored: after a server upgrade every runner is compared
+with the new version. An outdated runner keeps working; it is only told.
 
 `priority` (an integer from -100 to 100, default 0) decides which of several matching runners gets a job. A queued
 job goes to the highest-priority runner that could take it now: active, online, matching the job's labels and org,
@@ -375,7 +382,7 @@ the server, like labels and `is_active`.
 |---|---|---|---|
 | GET | `/runners` | | → `[Runner]` |
 | POST | `/runners/registrations` | `{labels?, org_ids?, priority?, ttl_minutes?}` | → `201 {"token":"cfreg_...","expires_at","url","command"}`. One-time token (default 1 h, max 24 h); the runner it registers gets `priority` (default 0, `400` outside -100..100); `command` is the `cueflow runner register ...` line to run on the machine |
-| PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?, priority?}` | `priority` outside -100..100 → `400` |
+| PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?, priority?}` | → `Runner`; `priority` outside -100..100 → `400` |
 | DELETE | `/runners/{id}` | | Revokes: the token stops working and its running jobs are canceled |
 | GET | `/tasks/{id}/runner-jobs` | | → jobs of the task: `id`, `status` (`queued`, `running`, `canceling`, `done`, `failed`, `canceled`, `expired`), `labels`, `label_match`, `runner_name`, timestamps |
 
@@ -383,12 +390,14 @@ the server, like labels and `is_active`.
 
 Authenticated by the runner's own token (`Authorization: Bearer cfr_...`), not by `CUEFLOW_ADMIN_TOKEN`; a
 reverse proxy that guards the admin API must let this path through. A runner speaking another protocol gets
-`426`. Tokens are stored as SHA-256 only.
+`426`. Tokens are stored as SHA-256 only. The `201` of `/register` and the `200` and `204` of `/jobs/claim` carry
+`X-CueFlow-Expected-Version: <server version>`; a runner older than that logs
+`msg="this runner is older than the server; update it"` once.
 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/register` | `{token, name, version, platform, labels, concurrency, protocol}` trades a registration token for a runner token (`401` if used/expired). Labels set at registration win; the runner's own are used only when the registration has none |
-| POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
+| POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` `runner_revoked` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
 | POST | `/jobs/{id}/events` | `{events:[{kind: message\|tool_call\|tool_result\|system, content, data}]}` → thread messages; also extends the lease. → `{"cancel":bool}` |
 | POST | `/jobs/{id}/heartbeat` | Extends the 2-minute lease (send every 30 s) → `{"cancel":bool}`; `cancel` means stop the agent |
 | POST | `/jobs/{id}/complete` | `{stop_reason, final_text, agent_name, tool_calls, input_tokens, output_tokens, error, timed_out, canceled}` → `{"accepted":bool}` |
@@ -407,8 +416,21 @@ the runner takes, so give it a runner of its own in a container ([deploy/runner]
 example, Google Antigravity's official ACP server (from the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)) is
 `"commands": {"custom": "/path/to/agy_acp_server.par"}, "auth_methods": {"custom": "oauth-personal"}`, with the
-agent's runner pool set to the `custom` preset. `cueflow runner status` checks the connection; revoking a runner in
-the dashboard stops it at once.
+agent's runner pool set to the `custom` preset. `cueflow runner status` checks the connection; revoking or disabling a runner in
+the dashboard refuses its token at once, and the runner then stops the agents it is running at their next report, within
+about 30 seconds.
+
+**Stopping a runner.** On SIGTERM or Ctrl-C the runner stops taking work and lets the running jobs finish, each
+thread saying so, then exits 0 (at once when idle). They get `shutdown_grace` seconds in `runner.json` (or
+`CUEFLOW_RUNNER_SHUTDOWN_GRACE`, which wins; default 1200, 20 minutes, the default job timeout); then, or on a second
+signal (Ctrl-C twice), the jobs still running are canceled and reported as canceled, and the runner exits 0. `0`
+cancels them at once, as before. A third signal ends the process outright, without reporting. Under systemd, to let jobs finish set `KillMode=mixed` and `TimeoutStopSec` to at
+least the grace + 60 s (1260 for the default). With the defaults (`KillMode=control-group`) `systemctl stop` sends
+SIGTERM to the agents too: their jobs end at once and are reported as canceled, as before (an agent that catches
+the signal and exits by itself is reported as failed). With `KillMode=mixed` but a `TimeoutStopSec` shorter than
+the grace (default 90 s), systemd kills the runner in the middle of the drain: nothing is reported, and the jobs fail
+as "runner stopped responding" when their two-minute lease runs out and are retried. For containers (Docker's
+10 s and Kubernetes' 30 s defaults) see [runner-image.md](runner-image.md#stopping-the-runner).
 
 **Behind an access proxy.** When CueFlow sits behind a proxy that wants credentials of its own, such as
 Cloudflare Access, give the runner the headers to send. `headers` in `runner.json` are added to every request it

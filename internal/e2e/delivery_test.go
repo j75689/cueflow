@@ -148,7 +148,7 @@ func TestRunnerRunIsHandedOverToTheNextDelivery(t *testing.T) {
 func slowRunnerAgent(ctx context.Context, t *testing.T, e *env) store.Agent {
 	t.Helper()
 	agent, cfg := runnerAgent(t, e)
-	go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx) }()
+	go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx) }()
 	return agent
 }
 

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -116,7 +117,7 @@ func TestLoopPollsWithoutHoldingTheServer(t *testing.T) {
 	cfg := &Config{URL: c.server(t).URL, Token: "t", Concurrency: 1, PollInterval: &every}
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
-	if err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx); err != nil {
+	if err := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx); err != nil {
 		t.Fatal(err)
 	}
 	c.mu.Lock()
@@ -141,7 +142,7 @@ func TestLoopLongPolls(t *testing.T) {
 	cfg := &Config{URL: c.server(t).URL, Token: "t", Concurrency: 1, PollInterval: &never}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	_ = New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx)
+	_ = New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.wait) == 0 || c.wait[0] != nil {
@@ -156,10 +157,28 @@ func TestClaimReportsVersionAndConcurrency(t *testing.T) {
 	cfg := &Config{URL: c.server(t).URL, Token: "t", Concurrency: 3, PollInterval: &every, Version: "1.5.0"}
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()
-	_ = New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx)
+	_ = New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.last.Version != "1.5.0" || c.last.Concurrency != 3 {
 		t.Fatalf("claim reported version %q concurrency %d, want 1.5.0 and 3", c.last.Version, c.last.Concurrency)
 	}
+}
+
+// syncBuffer is a log destination the test can read while jobs write to it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }

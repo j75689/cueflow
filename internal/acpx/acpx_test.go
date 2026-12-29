@@ -74,3 +74,28 @@ func TestCloseAddsNoDelayOnNormalExit(t *testing.T) {
 		})
 	}
 }
+
+// Signaled tells an agent ended by a signal from outside from one that exited, or has not exited yet.
+func TestSignaled(t *testing.T) {
+	for _, c := range []struct {
+		script string
+		want   bool
+	}{
+		{"exit 3", false},
+		{"kill -TERM $$", true},
+		{"exec sleep 600", false},
+	} {
+		p, err := Start(connector.RuntimeLaunch{Command: "sh", Args: []string{"-c", c.script}}, t.TempDir(), RejectingClient{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-p.Exited():
+		case <-time.After(300 * time.Millisecond):
+		}
+		if got := p.Signaled(); got != c.want {
+			t.Errorf("%q: Signaled() = %v, want %v", c.script, got, c.want)
+		}
+		p.Close(time.Second)
+	}
+}

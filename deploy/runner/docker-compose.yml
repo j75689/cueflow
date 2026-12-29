@@ -18,6 +18,9 @@ services:
     #   args:
     #     RUNNER_EXTRA_PACKAGES: ${RUNNER_EXTRA_PACKAGES:-} # e.g. "python3 ffmpeg"
     restart: unless-stopped
+    # Stopping lets running jobs finish: up to the runner's 20-minute shutdown grace, plus a minute to stop the agent and
+    # report. With CUEFLOW_RUNNER_SHUTDOWN_GRACE in .env, keep this at that grace + 1 minute.
+    stop_grace_period: 21m
     env_file: .env
     environment:
       # This runner is for coding agents: they may run commands and edit files, in /work, inside this
