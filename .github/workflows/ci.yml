@@ -46,9 +46,16 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # TestCodexAsksCueFlow runs the pinned Codex adapter against a fake model, so a bump that changes
+      # what Codex asks about fails here. It needs no account.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm install -g "$(grep '^@agentclientprotocol/codex-acp@' internal/connectors/acpagent/pins.txt)"
       - run: go test -race -count=1 -p 1 ./internal/e2e/
         env:
           CUEFLOW_TEST_BACKEND: sqlite
+          CUEFLOW_TEST_CODEX: "1"
 
   # Known vulnerabilities reachable from this code (symbol level, so an advisory in a function the
   # binary never calls does not fail the build). The scanner is always the latest: it is the database

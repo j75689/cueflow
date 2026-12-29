@@ -6,7 +6,7 @@ CueFlow 的 agent 預設跑在內建的 LLM 工具迴圈上。另外有三種安
 
 agent 可以改由 Claude Code、Codex、Gemini CLI、OpenCode 或 Goose 執行任務，透過 [Agent Client Protocol](https://agentclientprotocol.com) 溝通，取代內建的 LLM 迴圈。新增一個「External agent (ACP)」runtime connector，再把它設為 agent 的 *Runtime* 即可。外部 agent 透過每次執行專屬的 MCP 端點使用 CueFlow 的工具；shell 與檔案存取預設拒絕，除非機器的擁有者允許（要當 coding agent 用請見 [deploy/runner](../../deploy/runner/README.md)，英文）。用 Claude Code 時可以使用 Claude 訂閱方案（`claude setup-token`，把 token 貼進 connector）。
 
-**權限**：CueFlow 只能拒絕 agent 有來詢問的動作。agent 若提供名為 `default` 的 session mode（Claude Code、Gemini CLI），每次執行都會在送出 prompt 前切到這個模式，不管機器上的 `permissions.defaultMode` 設成什麼；切換失敗時該次執行會失敗。在這個模式下哪些動作會來詢問，仍由 agent 決定：例如 Google Antigravity 1.6.2 寫檔和搜尋網頁都不會詢問。Codex、OpenCode、Goose 沒有這個模式，維持各自的設定。agent 沒有詢問的動作不會經過 CueFlow，在意的話請另外用 agent 自己的設定限制，或把它跑在容器裡（[deploy/runner](../../deploy/runner/README.md)，英文）。
+**權限**：CueFlow 只能拒絕 agent 有來詢問的動作。agent 若提供名為 `default` 的 session mode（Claude Code、Gemini CLI），每次執行都會在送出 prompt 前切到這個模式，不管機器上的 `permissions.defaultMode` 設成什麼；切換失敗時該次執行會失敗。在這個模式下哪些動作會來詢問，仍由 agent 決定：例如 Google Antigravity 1.6.2 寫檔和搜尋網頁都不會詢問。Codex 沒有 `default`；除非機器允許 shell，否則會切到 `read-only`：改檔案或在沙箱外執行指令前會先詢問，但仍可直接在沙箱內執行只讀的指令。OpenCode、Goose 維持各自的模式。agent 沒有詢問的動作不會經過 CueFlow，在意的話請另外用 agent 自己的設定限制，或把它跑在容器裡（[deploy/runner](../../deploy/runner/README.md)，英文）。
 
 Docker 要用 `agents` 映像（[docker.md](docker.md#映像版本)）；Cloud Run 上沒有 agent CLI，請改用 Runner。
 

@@ -52,8 +52,10 @@ func (a *modeAgent) NewSession(context.Context, acp.NewSessionRequest) (acp.NewS
 		values := acp.SessionConfigSelectOptionsUngrouped{{Value: "default", Name: "Manual"}, {Value: "auto", Name: "Auto"}}
 		res.ConfigOptions = []acp.SessionConfigOption{{Select: &acp.SessionConfigOptionSelect{Type: "select", Id: "permissions", Name: "Mode",
 			Category: &cat, CurrentValue: "auto", Options: acp.SessionConfigSelectOptions{Ungrouped: &values}}}}
+	case "codex":
+		res.Modes = &acp.SessionModeState{CurrentModeId: "agent", AvailableModes: []acp.SessionMode{{Id: "read-only", Name: "Read-only"}, {Id: "agent", Name: "Auto review"}}}
 	case "other":
-		res.Modes = &acp.SessionModeState{CurrentModeId: "agent", AvailableModes: []acp.SessionMode{{Id: "read-only", Name: "Read-only"}, {Id: "agent", Name: "Agent"}}}
+		res.Modes = &acp.SessionModeState{CurrentModeId: "build", AvailableModes: []acp.SessionMode{{Id: "build", Name: "Build"}, {Id: "plan", Name: "Plan"}}}
 	}
 	return res, nil
 }
@@ -79,13 +81,13 @@ func (a *modeAgent) SetSessionConfigOption(_ context.Context, p acp.SetSessionCo
 	return acp.SetSessionConfigOptionResponse{ConfigOptions: []acp.SessionConfigOption{}}, a.set(string(p.ValueId.Value))
 }
 
-// Prompt runs a shell command: in "default" it asks first, in any other mode it just runs it.
+// Prompt runs a shell command: in "default" and "read-only" it asks first, else it just runs it.
 func (a *modeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
 	a.mu.Lock()
 	mode := a.mode
 	a.mu.Unlock()
 	did := "shell ran"
-	if mode == "default" {
+	if mode == "default" || mode == "read-only" {
 		perm, err := a.conn.RequestPermission(ctx, acp.RequestPermissionRequest{SessionId: p.SessionId,
 			ToolCall: acp.ToolCallUpdate{ToolCallId: "t1", Title: acp.PatchSet("touch /tmp/x"), Kind: acp.PatchSet(acp.ToolKindExecute)},
 			Options: []acp.PermissionOption{
@@ -94,6 +96,7 @@ func (a *modeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 		if err != nil || perm.Outcome.Selected == nil || perm.Outcome.Selected.OptionId != "allow" {
 			did = "shell refused"
 		}
+		did += " in " + mode
 	}
 	_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.SessionUpdate{
 		AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock(did)}}})
@@ -113,11 +116,13 @@ func TestRunSelectsTheModeThatAsks(t *testing.T) {
 		allowHost bool
 		want, err string
 	}{
-		{name: "starts in auto", how: "modes", want: "shell refused"},
-		{name: "claims to be in default already", how: "stale", want: "shell refused"},
-		{name: "modes only as a config option", how: "option", want: "shell refused"},
-		{name: "machine that allows the shell", how: "modes", allowHost: true, want: "shell ran"},
+		{name: "starts in auto", how: "modes", want: "shell refused in default"},
+		{name: "claims to be in default already", how: "stale", want: "shell refused in default"},
+		{name: "modes only as a config option", how: "option", want: "shell refused in default"},
+		{name: "machine that allows the shell", how: "modes", allowHost: true, want: "shell ran in default"},
 		{name: "mode cannot be set", how: "refuses", err: "mode is locked"},
+		{name: "codex", how: "codex", want: "shell refused in read-only"},
+		{name: "codex on a machine that allows the shell", how: "codex", allowHost: true, want: "shell ran"},
 		{name: "offers no such mode", how: "other", want: "shell ran"},
 		{name: "has no modes", how: "none", want: "shell ran"},
 	} {
