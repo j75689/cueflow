@@ -442,9 +442,18 @@ func splitList(s string) []string {
 // --- HTTP ---
 
 // fatalError means retrying is pointless: the token was revoked or the protocol is too old.
-type fatalError struct{ msg string }
+type fatalError struct {
+	msg     string
+	revoked bool // CueFlow itself refused the token; an access proxy's refusal may pass
+}
 
 func (e *fatalError) Error() string { return e.msg }
+
+// revoked reports whether err is CueFlow refusing the runner's token.
+func revoked(err error) bool {
+	var fatal *fatalError
+	return errors.As(err, &fatal) && fatal.revoked
+}
 
 var errNoContent = errors.New("no content")
 
@@ -506,6 +515,7 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	}
 	var e struct {
 		Error struct {
+			Code    string `json:"code"`
 			Message string `json:"message"`
 		} `json:"error"`
 	}
@@ -522,7 +532,7 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	// like a refused token will not get better by retrying.
 	refused := resp.StatusCode == http.StatusUnauthorized || resp.Header.Get("Location") != ""
 	if (refused && auth) || resp.StatusCode == http.StatusUpgradeRequired {
-		return &fatalError{err.Error()}
+		return &fatalError{msg: err.Error(), revoked: resp.StatusCode == http.StatusUnauthorized && e.Error.Code == "unauthorized"}
 	}
 	return err
 }
@@ -710,11 +720,11 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 		if err == nil {
 			break
 		}
-		if attempt == 2 {
+		if attempt == 2 || revoked(err) {
 			log.Error("could not report completion", "err", err)
-		} else {
-			time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
+			break
 		}
+		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
 	}
 	log.Info("job finished", "stop", req.StopReason, "error", req.Error)
 }
@@ -888,14 +898,15 @@ func (r *Runner) report(ctx context.Context, cancel context.CancelFunc, id strin
 }
 
 // sendEvents posts events (an empty list is a heartbeat) and reports whether the server wants the
-// job stopped. Events that could not be sent are not retried: the thread is a log, not a ledger.
+// job stopped, which it also does by refusing the token of a revoked runner. Events that could not be
+// sent are not retried: the thread is a log, not a ledger.
 func (r *Runner) sendEvents(ctx context.Context, id string, events []runnerapi.Event) (cancel bool) {
 	var st runnerapi.JobStatus
 	if err := r.cfg.post(ctx, "/jobs/"+id+"/events", runnerapi.EventsRequest{Events: events}, &st, true); err != nil {
 		if ctx.Err() == nil {
 			r.log.Warn("report failed", "job", id, "err", err)
 		}
-		return false
+		return revoked(err)
 	}
 	return st.Cancel
 }

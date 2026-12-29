@@ -417,7 +417,8 @@ example, Google Antigravity's official ACP server (from the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)) is
 `"commands": {"custom": "/path/to/agy_acp_server.par"}, "auth_methods": {"custom": "oauth-personal"}`, with the
 agent's runner pool set to the `custom` preset. `cueflow runner status` checks the connection; revoking a runner in
-the dashboard stops it at once.
+the dashboard refuses its token at once, and the runner then stops the agents it is running at their next report, within
+about 30 seconds.
 
 **Stopping a runner.** On SIGTERM or Ctrl-C the runner stops taking work and lets the running jobs finish, each
 thread saying so, then exits 0 (at once when idle). They get `shutdown_grace` seconds in `runner.json` (or

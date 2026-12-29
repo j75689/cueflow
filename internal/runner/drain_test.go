@@ -81,6 +81,8 @@ type jobServer struct {
 	jobs      []runnerapi.Job
 	expected  string // the X-CueFlow-Expected-Version header on claims, if set
 	claimed   int
+	refuse    func(http.ResponseWriter) // answers events and completions instead, if set
+	refused   int
 	events    map[string][]runnerapi.Event
 	completed map[string]runnerapi.CompleteRequest
 }
@@ -106,6 +108,14 @@ func (s *jobServer) start(t *testing.T) *httptest.Server {
 			s.jobs = s.jobs[1:]
 			_ = json.NewEncoder(w).Encode(job)
 			return
+		case "events", "complete":
+			if s.refuse != nil {
+				s.refused++
+				s.refuse(w)
+				return
+			}
+		}
+		switch what := parts[len(parts)-1]; what {
 		case "events":
 			var req runnerapi.EventsRequest
 			_ = json.NewDecoder(r.Body).Decode(&req)
@@ -241,6 +251,66 @@ func TestDrainGraceCancelsJobs(t *testing.T) {
 		if sys := srv.system(id); !strings.Contains(sys, "Runner box shut down before this job finished") {
 			t.Errorf("%s thread was not told the job was canceled by the shutdown: %q", id, sys)
 		}
+	}
+}
+
+// A runner revoked while it drains stops its agents, as its jobs are canceled on the server. Any other failed
+// report leaves them running: the server or an access proxy may be back for the next one.
+func TestRevokedWhileDraining(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		stops  bool
+	}{
+		{"revoked", http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"missing, invalid or revoked runner token"}}`, true},
+		{"access proxy", http.StatusUnauthorized, `<html>log in</html>`, false},
+		{"server error", http.StatusInternalServerError, `{"error":{"code":"internal","message":"internal error"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, _, _, stopClaims, _, release, loopDone := drainSetup(t, 60)
+			srv.mu.Lock()
+			srv.refuse = func(w http.ResponseWriter) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}
+			srv.mu.Unlock()
+			stopClaims() // the shutdown notice is what the jobs report next
+			if tc.stops {
+				select {
+				case <-loopDone:
+				case <-time.After(8 * time.Second):
+					t.Fatal("the jobs of a revoked runner kept running")
+				}
+				return
+			}
+			for deadline := time.Now().Add(8 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				srv.mu.Lock()
+				n := srv.refused
+				srv.mu.Unlock()
+				if n >= 2 {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("the jobs did not report")
+				}
+			}
+			srv.mu.Lock()
+			srv.refuse = nil
+			srv.mu.Unlock()
+			time.Sleep(200 * time.Millisecond)
+			close(release)
+			select {
+			case <-loopDone:
+			case <-time.After(5 * time.Second):
+				t.Fatal("Loop did not return once the jobs finished")
+			}
+			for _, id := range []string{"job-a", "job-b"} {
+				if res := srv.completed[id]; res.Canceled || res.StopReason != "end_turn" {
+					t.Errorf("%s completion: %+v, want a normal end", id, res)
+				}
+			}
+		})
 	}
 }
 
