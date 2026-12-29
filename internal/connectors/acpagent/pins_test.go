@@ -93,10 +93,10 @@ func TestDockerfileFollowsPins(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(b), "internal/connectors/acpagent/pins.txt") {
+	if !strings.Contains(string(b), "COPY internal/connectors/acpagent/pins.txt ") {
 		t.Error("the Dockerfile does not install the adapters from pins.txt")
 	}
-	if m := regexp.MustCompile(`(claude-agent-acp|codex-acp)@[0-9]`).FindString(string(b)); m != "" {
+	if m := regexp.MustCompile(`(claude-agent-acp|codex-acp)@[0-9$]`).FindString(string(b)); m != "" {
 		t.Errorf("the Dockerfile pins %s itself; the version belongs in pins.txt", m)
 	}
 }
