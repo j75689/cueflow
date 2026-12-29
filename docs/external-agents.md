@@ -42,10 +42,15 @@ Notes (notes__); to find them, search the prefix." Prefixes are explained in
 **Permissions.** CueFlow can only refuse what the agent asks about. If the agent offers a session mode named
 `default` (Claude Code, Gemini CLI), every run is put in it before the prompt, whatever `permissions.defaultMode` the
 machine sets; if the mode can't be set, the run fails. Which actions the agent asks about in that mode is still up to the
-agent: Google Antigravity 1.6.2, for example, writes files and searches the web without asking. Codex has no `default`;
+agent: Google Antigravity 1.6.2, for example, writes files and searches the web without asking. To make it ask before
+it writes, put `{"permissions": {"ask": ["write_file(*)"]}}` in `~/.gemini/antigravity-cli/settings.json` on the machine
+that runs it. No setting makes it ask before a search, so *Allow web* can't stop that. Codex has no `default`;
 unless the machine allows the shell, it is put in `read-only`, where it asks before it edits a file or runs a command
 outside its sandbox, but still runs commands that only read inside it. OpenCode and Goose keep their own mode. An action the agent does not ask about never reaches CueFlow, so where that matters,
 also restrict it in the agent's own settings or run it in a container ([deploy/runner](../deploy/runner/README.md)).
+
+An agent that ends its turn at a refusal without another word has not finished: the task waits for a human, with the
+refused action in the thread.
 
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a
 runner, inherits the host's environment without CueFlow's own settings: every `CUEFLOW_*` and `DATABASE_*`

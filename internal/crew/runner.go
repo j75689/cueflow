@@ -152,7 +152,7 @@ func (c *Crew) waitRunnerJob(ctx context.Context, run *store.AgentRun, env *runE
 				_ = json.Unmarshal(cur.Result, &cr)
 			}
 			res = acpdrive.Result{
-				AgentName: cr.AgentName, StopReason: acp.StopReason(cr.StopReason), FinalText: cr.FinalText,
+				AgentName: cr.AgentName, StopReason: acp.StopReason(cr.StopReason), FinalText: cr.FinalText, Refused: cr.Refused,
 				ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled,
 				Usage: &acp.Usage{InputTokens: cr.InputTokens, OutputTokens: cr.OutputTokens},
 			}

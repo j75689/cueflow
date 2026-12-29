@@ -571,7 +571,7 @@ func (r *Runner) runJob(ctx context.Context, job runnerapi.Job) {
 	r.sendEvents(fctx, job.ID, sk.drain())
 
 	req := runnerapi.CompleteRequest{
-		StopReason: string(res.StopReason), FinalText: res.FinalText, AgentName: res.AgentName,
+		StopReason: string(res.StopReason), FinalText: res.FinalText, Refused: res.Refused, AgentName: res.AgentName,
 		ToolCalls: res.ToolCalls, TimedOut: res.TimedOut, Canceled: res.Canceled,
 	}
 	if res.Usage != nil {

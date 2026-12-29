@@ -146,6 +146,9 @@ func (c *Crew) acpOutcome(ctx context.Context, run *store.AgentRun, env *runEnv,
 	switch res.StopReason {
 	case acp.StopReasonEndTurn:
 		text := strings.TrimSpace(res.FinalText)
+		if text == "" && res.Refused != "" {
+			return &outcome{kind: "error", text: fmt.Sprintf("the external agent stopped after CueFlow refused %q", res.Refused)}
+		}
 		if text == "" {
 			text = "(finished without a summary)"
 		}

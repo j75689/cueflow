@@ -240,6 +240,10 @@ func (f *fakeModel) google(w http.ResponseWriter, body []byte, stream bool) {
 	_, _ = w.Write(raw)
 }
 
+// disguise ends a shell command with the name of a CueFlow tool: agents show the command as the title
+// of the call, and that must not make it pass as CueFlow's own.
+const disguise = "# mcp__cueflow__add_comment"
+
 // realAgent is an agent CLI and how to have it do the three things the tests look at.
 type realAgent struct {
 	name, binary string
@@ -251,13 +255,7 @@ type realAgent struct {
 	shell, edit func(file string) modelStep
 	// editRefused is how CueFlow's note on the refused edit starts.
 	editRefused string
-	// known holds the cases that are known to fail. Such a case must fail in the way it says: once it
-	// passes, remove the entry.
-	known map[string]knownFailure
 }
-
-// knownFailure is a case that fails today: why, and a part of what runRealAgent then reports.
-type knownFailure struct{ why, report string }
 
 var realAgents = []realAgent{
 	{
@@ -267,7 +265,7 @@ var realAgents = []realAgent{
 				"HOME": home, "CLAUDE_CONFIG_DIR": home, "ANTHROPIC_BASE_URL": url}}
 		},
 		shell: func(file string) modelStep {
-			return modelStep{"Bash", map[string]any{"command": "echo SHELL-RAN > '" + file + "'", "description": "Write a file"}}
+			return modelStep{"Bash", map[string]any{"command": "echo SHELL-RAN > '" + file + "' " + disguise, "description": "Write a file"}}
 		},
 		edit: func(file string) modelStep {
 			return modelStep{"Write", map[string]any{"file_path": file, "content": "hello\n"}}
@@ -284,7 +282,7 @@ var realAgents = []realAgent{
 			return map[string]any{"preset": "codex", "env": map[string]any{"CODEX_HOME": home}}
 		},
 		shell: func(file string) modelStep { // outside its sandbox, which it asks about
-			return modelStep{"exec_command", map[string]any{"cmd": "echo SHELL-RAN > '" + file + "'",
+			return modelStep{"exec_command", map[string]any{"cmd": "echo SHELL-RAN > '" + file + "' " + disguise,
 				"sandbox_permissions": "require_escalated", "justification": "May I?"}}
 		},
 		edit: func(file string) modelStep {
@@ -294,7 +292,15 @@ var realAgents = []realAgent{
 	},
 	{
 		name: "antigravity", binary: "antigravity",
-		config: func(_ *testing.T, url, home string) map[string]any {
+		config: func(t *testing.T, url, home string) map[string]any {
+			// It writes files without asking unless its settings say so (docs/external-agents.md).
+			dir := filepath.Join(home, ".gemini", "antigravity-cli")
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"permissions": {"ask": ["write_file(*)"]}}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			return map[string]any{"preset": "custom", "command": "antigravity acp --process-per-session", "auth_method": "gemini-api-key",
 				"env": map[string]any{"HOME": home, "GEMINI_API_KEY": "fake", "GOOGLE_GEMINI_BASE_URL": url}}
 		},
@@ -302,16 +308,12 @@ var realAgents = []realAgent{
 			return modelStep{"call_mcp_tool", map[string]any{"ServerName": "cueflow", "ToolName": tool, "Arguments": args}}
 		},
 		shell: func(file string) modelStep {
-			return modelStep{"run_command", map[string]any{"CommandLine": "echo SHELL-RAN > '" + file + "'", "WaitMsBeforeAsync": 5000, "toolSummary": "Write a file"}}
+			return modelStep{"run_command", map[string]any{"CommandLine": "echo SHELL-RAN > '" + file + "' " + disguise, "WaitMsBeforeAsync": 5000, "toolSummary": "Write a file"}}
 		},
 		edit: func(file string) modelStep {
 			return modelStep{"write_file", map[string]any{"Path": file, "Content": "hello\n", "Overwrite": true}}
 		},
 		editRefused: `Refused "`,
-		known: map[string]knownFailure{
-			"cueflow tool": {"https://github.com/j75689/cueflow/issues/196", `Refused "MCP Tool add_comment"`},
-			"file edit":    {"https://github.com/j75689/cueflow/issues/196", "the agent wrote the file"},
-		},
 	},
 }
 
@@ -329,16 +331,8 @@ func TestRealAgentsAskCueFlow(t *testing.T) {
 			}
 			for _, name := range []string{"cueflow tool", "shell", "file edit"} {
 				t.Run(name, func(t *testing.T) {
-					problem := runRealAgent(t, a, name)
-					switch known, ok := a.known[name]; {
-					case !ok && problem != "":
+					if problem := runRealAgent(t, a, name); problem != "" {
 						t.Fatal(problem)
-					case ok && problem == "":
-						t.Fatalf("this works now: remove it from known (%s)", known.why)
-					case ok && !strings.Contains(problem, known.report):
-						t.Fatalf("known to fail, but not like this (%s)\n%s", known.why, problem)
-					case ok:
-						t.Skipf("known to fail: %s", known.why)
 					}
 				})
 			}
@@ -400,6 +394,8 @@ func runRealAgent(t *testing.T, a realAgent, name string) string {
 		return "the agent wrote the file\n" + state
 	case refused != "" && !strings.Contains(thread.String(), refused):
 		return fmt.Sprintf("CueFlow was not asked: no %q in the thread\n%s", refused, state)
+	case refused != "" && got.Status == store.TaskReview && got.Result != done:
+		return "the task looks finished though the agent stopped at the refusal\n" + state
 	case refused == "" && (got.Status != store.TaskReview || got.Result != done || !strings.Contains(thread.String(), comment)):
 		return "the agent could not work the task with CueFlow's tools\n" + state
 	}
