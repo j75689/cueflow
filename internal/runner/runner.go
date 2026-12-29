@@ -14,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -92,6 +93,14 @@ type Config struct {
 // still finish.
 const DefaultShutdownGrace = 20 * time.Minute
 
+// maxShutdownGrace is the most seconds a time.Duration holds; more would wrap around to a negative grace.
+const maxShutdownGrace = math.MaxInt64 / int64(time.Second)
+
+// validShutdownGrace reports whether n seconds is a grace shutdownGrace can turn into a Duration.
+func validShutdownGrace(n int) bool {
+	return n >= 0 && int64(n) <= maxShutdownGrace
+}
+
 // shutdownGrace is how long running jobs may take to finish once the runner is told to stop.
 func (c *Config) shutdownGrace() time.Duration {
 	if c.ShutdownGrace == nil {
@@ -139,8 +148,8 @@ func LoadConfig(path string) (*Config, error) {
 	if c.Concurrency < 1 {
 		c.Concurrency = 1
 	}
-	if c.ShutdownGrace != nil && *c.ShutdownGrace < 0 {
-		return nil, fmt.Errorf("%s: shutdown_grace %d: want a number of seconds (0 cancels jobs at once)", path, *c.ShutdownGrace)
+	if c.ShutdownGrace != nil && !validShutdownGrace(*c.ShutdownGrace) {
+		return nil, fmt.Errorf("%s: shutdown_grace %d: want a number of seconds up to %d (0 cancels jobs at once)", path, *c.ShutdownGrace, maxShutdownGrace)
 	}
 	// For a container, where the setting belongs next to the rest of its definition rather than in a
 	// file the registration wrote.
@@ -160,8 +169,8 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if v := os.Getenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return nil, fmt.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q: want a number of seconds (0 cancels jobs at once)", v)
+		if err != nil || !validShutdownGrace(n) {
+			return nil, fmt.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q: want a number of seconds up to %d (0 cancels jobs at once)", v, maxShutdownGrace)
 		}
 		c.ShutdownGrace = &n
 	}

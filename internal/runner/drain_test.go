@@ -30,6 +30,8 @@ func TestShutdownGrace(t *testing.T) {
 		{"0 cancels at once", base + `,"shutdown_grace":0}`, "", 0},
 		{"the environment wins", base + `,"shutdown_grace":60}`, "5", 5 * time.Second},
 		{"the environment can make it 0", base + `}`, "0", 0},
+		{"the longest a Duration holds", base + `,"shutdown_grace":9223372036}`, "", 9223372036 * time.Second},
+		{"the longest a Duration holds, from the environment", base + `}`, "9223372036", 9223372036 * time.Second},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Setenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE", c.env)
@@ -42,14 +44,15 @@ func TestShutdownGrace(t *testing.T) {
 			}
 		})
 	}
-	for _, bad := range []string{"soon", "-1", "1.5"} {
+	// Past what a Duration holds, the grace would wrap around to a negative one and cancel jobs at once.
+	for _, bad := range []string{"soon", "-1", "1.5", "9223372037", "9223372036854775807", "9223372036854775808"} {
 		t.Setenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE", bad)
 		if _, err := LoadConfig(writeConfig(t, base+"}")); err == nil {
 			t.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q was accepted", bad)
 		}
 	}
 	t.Setenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE", "")
-	for _, bad := range []string{"-5", `"20m"`, "1.5"} {
+	for _, bad := range []string{"-5", `"20m"`, "1.5", "9223372037", "9223372036854775807"} {
 		if _, err := LoadConfig(writeConfig(t, base+`,"shutdown_grace":`+bad+"}")); err == nil {
 			t.Errorf(`"shutdown_grace":%s in the file was accepted`, bad)
 		}
