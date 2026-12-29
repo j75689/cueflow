@@ -646,9 +646,10 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 	defer cancel()
 
 	sk := &sink{}
-	done := make(chan struct{})
+	done, noticed := make(chan struct{}), make(chan struct{})
 	go r.report(jobCtx, cancel, job.ID, sk, done)
 	go func() {
+		defer close(noticed)
 		select {
 		case <-claims.Done():
 			if grace := r.cfg.shutdownGrace(); grace > 0 {
@@ -661,6 +662,7 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 	res := executeJob(r, jobCtx, job, sk)
 	r.sweep(job.ID)
 	close(done)
+	<-noticed // a shutdown notice is in sk before the final flush
 	shutdown := res.Canceled && jobs.Err() != nil
 	if res.Killed && !res.Canceled && stopping(claims) {
 		// A service manager that signals the whole process tree (systemd's default KillMode=control-group)
