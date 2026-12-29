@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -52,6 +53,22 @@ func TestShutdownGrace(t *testing.T) {
 		if _, err := LoadConfig(writeConfig(t, base+`,"shutdown_grace":`+bad+"}")); err == nil {
 			t.Errorf(`"shutdown_grace":%s in the file was accepted`, bad)
 		}
+	}
+}
+
+// Compose must give the runner its shutdown grace, plus a minute for the agents to stop and the jobs to report,
+// before it kills the container.
+func TestComposeStopGracePeriod(t *testing.T) {
+	raw, err := os.ReadFile("../../deploy/runner/docker-compose.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^\s+stop_grace_period:\s*(\S+)`).FindSubmatch(raw)
+	if m == nil {
+		t.Fatal("deploy/runner/docker-compose.yml sets no stop_grace_period: Docker would kill a draining runner after 10 s")
+	}
+	if d, err := time.ParseDuration(string(m[1])); err != nil || d < DefaultShutdownGrace+time.Minute {
+		t.Fatalf("stop_grace_period: %s, want at least %s (the shutdown grace plus a minute)", m[1], DefaultShutdownGrace+time.Minute)
 	}
 }
 
@@ -361,6 +378,40 @@ func TestOutdatedWarningOnce(t *testing.T) {
 			}
 			if c.want == 1 && !strings.Contains(logs.String(), "version=1.0.0 expected=99.0.0") {
 				t.Fatalf("the warning does not name both versions:\n%s", logs.String())
+			}
+		})
+	}
+}
+
+// register says once that the runner is older than the server; a current one, or a server that does not say,
+// not at all.
+func TestRegisterSaysOutdatedOnce(t *testing.T) {
+	for _, c := range []struct {
+		name, expected string
+		want           int
+	}{
+		{"older", "99.0.0", 1},
+		{"current", "1.0.0", 0},
+		{"server does not say", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if c.expected != "" {
+					w.Header().Set(runnerapi.ExpectedVersionHeader, c.expected)
+				}
+				w.WriteHeader(http.StatusCreated)
+				_ = json.NewEncoder(w).Encode(runnerapi.RegisterResponse{Token: "cfr_x", RunnerID: "r1", Name: "box"})
+			}))
+			defer ts.Close()
+			t.Setenv("CUEFLOW_RUNNER_HEADERS", "")
+			out := captureStdout(t, func() error {
+				return Main([]string{"register", "--url", ts.URL, "--token", "cfreg", "--config", t.TempDir() + "/runner.json"}, "1.0.0")
+			})
+			if n := strings.Count(out, "is older than the server"); n != c.want {
+				t.Fatalf("lines = %d, want %d:\n%s", n, c.want, out)
+			}
+			if c.want == 1 && !strings.Contains(out, "This runner (v1.0.0) is older than the server (v99.0.0)") {
+				t.Fatalf("the line does not name both versions:\n%s", out)
 			}
 		})
 	}
