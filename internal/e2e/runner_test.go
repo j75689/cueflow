@@ -77,7 +77,7 @@ func TestRunnerExecutesTask(t *testing.T) {
 
 	loopDone := make(chan error, 1)
 	go func() {
-		loopDone <- runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx)
+		loopDone <- runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx)
 	}()
 
 	var task store.Task
@@ -286,7 +286,7 @@ func TestRunnerBehindAccessProxy(t *testing.T) {
 	cfg.Env = map[string]string{"CUEFLOW_FAKE_ACP": "1", "FAKE_ACP_FORBID": secret}
 	every := 1
 	cfg.PollInterval = &every
-	go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx) }()
+	go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx) }()
 
 	var task store.Task
 	e.do("POST", "/tasks", map[string]any{"title": "Write about ACP", "assignee_agent_id": agent.ID}, &task)

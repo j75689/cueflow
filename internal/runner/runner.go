@@ -78,6 +78,23 @@ type Config struct {
 	// them and wins for a name set in both. The values are secrets: never logged or shown, and never given to
 	// agents, whose tool server calls go through a loopback proxy that adds them (see mcpProxy).
 	Headers map[string]string `json:"headers,omitempty"`
+	// ShutdownGrace is how many seconds running jobs get to finish once the runner is told to stop (SIGTERM or
+	// Ctrl-C) before they are canceled; it takes no new work in the meantime (default DefaultShutdownGrace). A
+	// second signal cancels them at once; 0 cancels them at once on the first. CUEFLOW_RUNNER_SHUTDOWN_GRACE
+	// overrides it.
+	ShutdownGrace *int `json:"shutdown_grace,omitempty"`
+}
+
+// DefaultShutdownGrace is the crew's default runner job timeout: a job started just before the signal can
+// still finish.
+const DefaultShutdownGrace = 20 * time.Minute
+
+// shutdownGrace is how long running jobs may take to finish once the runner is told to stop.
+func (c *Config) shutdownGrace() time.Duration {
+	if c.ShutdownGrace == nil {
+		return DefaultShutdownGrace
+	}
+	return time.Duration(max(0, *c.ShutdownGrace)) * time.Second
 }
 
 // pollEvery is the wait between empty claims; 0 means long polling.
@@ -134,6 +151,13 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("CUEFLOW_RUNNER_POLL_INTERVAL=%q: want a number of seconds (0 long-polls)", v)
 		}
 		c.PollInterval = &n
+	}
+	if v := os.Getenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return nil, fmt.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q: want a number of seconds (0 cancels jobs at once)", v)
+		}
+		c.ShutdownGrace = &n
 	}
 	file := make([]headerlines.Header, 0, len(c.Headers))
 	for name, value := range c.Headers {
@@ -306,6 +330,11 @@ func status(args []string) error {
 	} else {
 		fmt.Println("long polling (the server is kept busy while it waits)")
 	}
+	if grace := c.shutdownGrace(); grace > 0 {
+		fmt.Printf("shutdown grace %s\n", grace)
+	} else {
+		fmt.Println("shutdown: jobs are canceled at once")
+	}
 	if len(c.Headers) > 0 {
 		fmt.Printf("headers: %s (values hidden)\n", strings.Join(slices.Sorted(maps.Keys(c.Headers)), ", "))
 	}
@@ -343,10 +372,36 @@ func run(args []string, version string) error {
 	}
 	c.Version = version
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// Jobs do not end with the signal: they get the shutdown grace to finish, while no new work is claimed.
+	claims, stopClaims := context.WithCancel(context.Background())
+	defer stopClaims()
+	jobs, cancelJobs := context.WithCancel(context.Background())
+	defer cancelJobs()
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	go func() {
+		drainOnSignal(sigs, c.shutdownGrace(), stopClaims, cancelJobs, logger)
+		signal.Stop(sigs) // one more signal stops the process at once
+	}()
 	logger.Info("runner started", "name", c.Name, "server", c.URL, "concurrency", c.Concurrency)
-	return New(c, logger).Loop(ctx)
+	return New(c, logger).Loop(claims, jobs)
+}
+
+// drainOnSignal stops claiming on the first signal, then cancels the running jobs when grace has passed or on
+// a second signal.
+func drainOnSignal(sigs <-chan os.Signal, grace time.Duration, stopClaims, cancelJobs func(), log *slog.Logger) {
+	<-sigs
+	stopClaims()
+	if grace > 0 {
+		log.Info("stopping: no new work; running jobs may finish (signal again to cancel them)", "grace", grace)
+		select {
+		case <-sigs:
+			log.Info("stopping now: canceling running jobs")
+		case <-time.After(grace):
+			log.Info("shutdown grace is over: canceling running jobs", "grace", grace)
+		}
+	}
+	cancelJobs()
 }
 
 func splitList(s string) []string {
@@ -459,9 +514,9 @@ func New(cfg *Config, log *slog.Logger) *Runner {
 	return &Runner{cfg: cfg, log: log, jobs: map[string]bool{}}
 }
 
-// Loop claims and runs jobs until ctx ends, then waits for running jobs to wind down and stops whatever they
-// left behind.
-func (r *Runner) Loop(ctx context.Context) error {
+// Loop claims and runs jobs until claims ends, then waits for running jobs to finish and stops whatever they
+// left behind. Jobs run under jobs: ending it cancels them.
+func (r *Runner) Loop(claims, jobs context.Context) error {
 	defer func() { r.sweep(r.started()...) }() // last: after the jobs below wound down
 	if len(r.cfg.Headers) > 0 {
 		p, err := startMCPProxy(r.cfg, r.log)
@@ -474,6 +529,11 @@ func (r *Runner) Loop(ctx context.Context) error {
 	slots := make(chan struct{}, r.cfg.Concurrency)
 	var wg sync.WaitGroup
 	defer wg.Wait()
+	defer func() {
+		if n := len(slots); n > 0 && claims.Err() != nil {
+			r.log.Info("draining: waiting for running jobs to finish", "jobs", n, "grace", r.cfg.shutdownGrace())
+		}
+	}()
 	backoff := time.Second
 	every := r.cfg.pollEvery()
 	claim := runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Version: r.cfg.Version, Concurrency: r.cfg.Concurrency}
@@ -483,19 +543,19 @@ func (r *Runner) Loop(ctx context.Context) error {
 	}
 	for {
 		select {
-		case <-ctx.Done():
+		case <-claims.Done():
 			return nil
 		case slots <- struct{}{}:
 		}
 		var job runnerapi.Job
-		err := r.cfg.post(ctx, "/jobs/claim", claim, &job, true)
+		err := r.cfg.post(claims, "/jobs/claim", claim, &job, true)
 		if err != nil {
 			<-slots
 			if errors.Is(err, errNoContent) {
 				backoff = time.Second
 				if every > 0 {
 					select {
-					case <-ctx.Done():
+					case <-claims.Done():
 						return nil
 					case <-time.After(every):
 					}
@@ -506,12 +566,12 @@ func (r *Runner) Loop(ctx context.Context) error {
 			if errors.As(err, &fatal) {
 				return fatal
 			}
-			if ctx.Err() != nil {
+			if claims.Err() != nil {
 				return nil
 			}
 			r.log.Warn("claim failed", "err", err, "retry_in", backoff)
 			select {
-			case <-ctx.Done():
+			case <-claims.Done():
 				return nil
 			case <-time.After(backoff):
 			}
@@ -523,7 +583,7 @@ func (r *Runner) Loop(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			defer func() { <-slots }()
-			r.runJob(ctx, job)
+			r.runJob(claims, jobs, job)
 		}()
 	}
 }
@@ -552,21 +612,38 @@ func (s *sink) drain() []runnerapi.Event {
 	return out
 }
 
-func (r *Runner) runJob(ctx context.Context, job runnerapi.Job) {
+// executeJob is (*Runner).execute; tests replace it.
+var executeJob = (*Runner).execute
+
+// runJob runs job under jobs; when claims ends first (the runner is stopping), the job is told in its thread
+// that it is being finished before the runner stops.
+func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 	log := r.log.With("job", job.ID, "task", job.Title)
 	log.Info("job claimed", "preset", job.Preset)
-	jobCtx, cancel := context.WithCancel(ctx)
+	jobCtx, cancel := context.WithCancel(jobs)
 	defer cancel()
 
 	sk := &sink{}
 	done := make(chan struct{})
 	go r.report(jobCtx, cancel, job.ID, sk, done)
+	go func() {
+		select {
+		case <-claims.Done():
+			if grace := r.cfg.shutdownGrace(); grace > 0 {
+				sk.System(context.Background(), fmt.Sprintf("Runner %s is shutting down: it takes no new work and finishes this job first (up to %s).", r.cfg.Name, grace))
+			}
+		case <-done:
+		}
+	}()
 
-	res := r.execute(jobCtx, job, sk)
+	res := executeJob(r, jobCtx, job, sk)
 	r.sweep(job.ID)
 	close(done)
-	// Final flush and completion use their own context: ctx may already be canceled by Ctrl-C.
-	fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	if res.Canceled && jobs.Err() != nil {
+		sk.System(context.Background(), fmt.Sprintf("Runner %s shut down before this job finished, so the job was canceled.", r.cfg.Name))
+	}
+	// Final flush and completion use their own context: jobs may already be canceled by the shutdown.
+	fctx, fcancel := context.WithTimeout(context.WithoutCancel(jobs), 30*time.Second)
 	defer fcancel()
 	r.sendEvents(fctx, job.ID, sk.drain())
 

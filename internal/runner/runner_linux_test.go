@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -11,7 +10,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -33,24 +31,6 @@ func stubServer(t *testing.T) *httptest.Server {
 	}))
 	t.Cleanup(ts.Close)
 	return ts
-}
-
-// syncBuffer is a log destination the test can read while jobs write to it.
-type syncBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (s *syncBuffer) Write(p []byte) (int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.Write(p)
-}
-
-func (s *syncBuffer) String() string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.b.String()
 }
 
 // stubAgent is an "agent" that leaves two sleeps behind and exits without speaking ACP. One leaves the process
@@ -101,7 +81,7 @@ func TestJobLeftoversAreStopped(t *testing.T) {
 	var logs syncBuffer
 	cfg := &Config{URL: stubServer(t).URL, Token: "t", Commands: map[string]string{"custom": stubAgent(t)}}
 	r := New(cfg, slog.New(slog.NewTextHandler(&logs, nil)))
-	r.runJob(context.Background(), runnerapi.Job{ID: id, Preset: "custom", TimeoutSeconds: 10})
+	r.runJob(context.Background(), context.Background(), runnerapi.Job{ID: id, Preset: "custom", TimeoutSeconds: 10})
 
 	if procs := alive(t, id); len(procs) != 0 {
 		t.Errorf("still running after the job: %+v", procs)
@@ -128,7 +108,7 @@ func TestShutdownStopsListedJobs(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := r.Loop(ctx); err != nil {
+	if err := r.Loop(ctx, ctx); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range ids {

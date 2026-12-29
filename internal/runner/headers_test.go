@@ -282,7 +282,7 @@ func TestLoopStopsWhenTheAccessProxyRefuses(t *testing.T) {
 		Headers: map[string]string{"Cf-Access-Client-Id": "id", "Cf-Access-Client-Secret": "expired"}}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := New(cfg, slog.New(slog.DiscardHandler)).Loop(ctx)
+	err := New(cfg, slog.New(slog.DiscardHandler)).Loop(ctx, ctx)
 	var fatal *fatalError
 	if !errors.As(err, &fatal) || ctx.Err() != nil {
 		t.Fatalf("Loop = %v, want a fatal error before the deadline", err)
