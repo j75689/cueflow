@@ -9,8 +9,9 @@
 #
 # With RELEASE_TAG set (vX.Y.Z, the workflow sets it on tag runs), the tag must match internal/version, or
 # nothing is built: a release must not ship binaries that report another version.
-# Usage: [RELEASE_TAG=vX.Y.Z] scripts/build-release.sh [outdir]   (default dist)
+# Usage: [RELEASE_TAG=vX.Y.Z] scripts/build-release.sh [outdir]   (default dist; relative to the repository root)
 set -euo pipefail
+cd "$(dirname "$0")/.."
 
 out="${1:-dist}"
 targets="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
