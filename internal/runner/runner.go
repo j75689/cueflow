@@ -444,12 +444,12 @@ func splitList(s string) []string {
 // fatalError means retrying is pointless: the token was revoked or the protocol is too old.
 type fatalError struct {
 	msg     string
-	revoked bool // CueFlow itself refused the token; an access proxy's refusal may pass
+	revoked bool // CueFlow itself says so (CodeRunnerRevoked); any other refusal may pass
 }
 
 func (e *fatalError) Error() string { return e.msg }
 
-// revoked reports whether err is CueFlow refusing the runner's token.
+// revoked reports whether err is CueFlow saying that the runner was revoked or disabled.
 func revoked(err error) bool {
 	var fatal *fatalError
 	return errors.As(err, &fatal) && fatal.revoked
@@ -532,7 +532,7 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	// like a refused token will not get better by retrying.
 	refused := resp.StatusCode == http.StatusUnauthorized || resp.Header.Get("Location") != ""
 	if (refused && auth) || resp.StatusCode == http.StatusUpgradeRequired {
-		return &fatalError{msg: err.Error(), revoked: resp.StatusCode == http.StatusUnauthorized && e.Error.Code == "unauthorized"}
+		return &fatalError{msg: err.Error(), revoked: resp.StatusCode == http.StatusUnauthorized && e.Error.Code == runnerapi.CodeRunnerRevoked}
 	}
 	return err
 }

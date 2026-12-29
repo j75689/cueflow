@@ -397,7 +397,7 @@ reverse proxy that guards the admin API must let this path through. A runner spe
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/register` | `{token, name, version, platform, labels, concurrency, protocol}` trades a registration token for a runner token (`401` if used/expired). Labels set at registration win; the runner's own are used only when the registration has none |
-| POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
+| POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` `runner_revoked` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
 | POST | `/jobs/{id}/events` | `{events:[{kind: message\|tool_call\|tool_result\|system, content, data}]}` → thread messages; also extends the lease. → `{"cancel":bool}` |
 | POST | `/jobs/{id}/heartbeat` | Extends the 2-minute lease (send every 30 s) → `{"cancel":bool}`; `cancel` means stop the agent |
 | POST | `/jobs/{id}/complete` | `{stop_reason, final_text, agent_name, tool_calls, input_tokens, output_tokens, error, timed_out, canceled}` → `{"accepted":bool}` |
@@ -416,7 +416,7 @@ the runner takes, so give it a runner of its own in a container ([deploy/runner]
 example, Google Antigravity's official ACP server (from the
 [ACP registry](https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json)) is
 `"commands": {"custom": "/path/to/agy_acp_server.par"}, "auth_methods": {"custom": "oauth-personal"}`, with the
-agent's runner pool set to the `custom` preset. `cueflow runner status` checks the connection; revoking a runner in
+agent's runner pool set to the `custom` preset. `cueflow runner status` checks the connection; revoking or disabling a runner in
 the dashboard refuses its token at once, and the runner then stops the agents it is running at their next report, within
 about 30 seconds.
 

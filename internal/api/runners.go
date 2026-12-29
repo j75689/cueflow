@@ -167,7 +167,7 @@ func (s *Server) runnerAuth(next http.Handler) http.Handler {
 			return
 		}
 		if err != nil {
-			WriteError(w, http.StatusUnauthorized, "unauthorized", "missing, invalid or revoked runner token")
+			WriteError(w, http.StatusUnauthorized, runnerapi.CodeRunnerRevoked, "missing, invalid or revoked runner token")
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), runnerCtxKey{}, runner)))
@@ -280,8 +280,12 @@ func (s *Server) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		}
 		// Revoking or disabling a runner takes effect even mid-poll.
 		cur, err := s.Store.GetRunner(r.Context(), runner.ID)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			s.Fail(w, err)
+			return
+		}
 		if err != nil || !cur.IsActive {
-			WriteError(w, http.StatusUnauthorized, "unauthorized", "this runner was revoked or disabled")
+			WriteError(w, http.StatusUnauthorized, runnerapi.CodeRunnerRevoked, "this runner was revoked or disabled")
 			return
 		}
 		runner = cur

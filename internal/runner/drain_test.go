@@ -263,7 +263,8 @@ func TestRevokedWhileDraining(t *testing.T) {
 		body   string
 		stops  bool
 	}{
-		{"revoked", http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"missing, invalid or revoked runner token"}}`, true},
+		{"revoked", http.StatusUnauthorized, `{"error":{"code":"runner_revoked","message":"missing, invalid or revoked runner token"}}`, true},
+		{"older server", http.StatusUnauthorized, `{"error":{"code":"unauthorized","message":"missing, invalid or revoked runner token"}}`, false},
 		{"access proxy", http.StatusUnauthorized, `<html>log in</html>`, false},
 		{"server error", http.StatusInternalServerError, `{"error":{"code":"internal","message":"internal error"}}`, false},
 	} {

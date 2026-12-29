@@ -27,6 +27,11 @@ const DefaultPollInterval = 20 // seconds
 // is out of date without a protocol change; runners that do not know it ignore it.
 const ExpectedVersionHeader = "X-CueFlow-Expected-Version"
 
+// CodeRunnerRevoked is the error code of the 401 a revoked or disabled runner gets; the runner then stops its
+// agents. Servers before it sent "unauthorized", also when they only failed to look the token up, so a runner
+// must not stop work on that.
+const CodeRunnerRevoked = "runner_revoked"
+
 // VersionStatus is how a runner's version compares with the one the server expects.
 type VersionStatus string
 

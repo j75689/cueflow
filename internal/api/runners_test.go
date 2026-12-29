@@ -39,6 +39,9 @@ func TestRunnerAuth(t *testing.T) {
 			h := s.runnerAuth(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, httptest.NewRequest("POST", "/jobs/x/events", nil))
+			if revoked := strings.Contains(w.Body.String(), `"runner_revoked"`); revoked != (tc.status == http.StatusUnauthorized) {
+				t.Errorf("says revoked: %v (%s)", revoked, w.Body)
+			}
 			if w.Code != tc.status || strings.Contains(w.Body.String(), "db.internal") {
 				t.Errorf("got %d %s, want %d without the error's text", w.Code, w.Body, tc.status)
 			}
