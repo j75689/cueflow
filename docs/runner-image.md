@@ -169,7 +169,7 @@ stops, it does the same for any job it could not clean up.
 On SIGTERM (`docker stop`, `docker compose down`, a recreate after a pull) the runner stops taking work and lets the
 running jobs finish, for up to its shutdown grace (`shutdown_grace` in `runner.json` or
 `CUEFLOW_RUNNER_SHUTDOWN_GRACE`, in seconds, default 20 minutes). Then it cancels what is still running and exits 0;
-an idle runner exits at once. A second SIGTERM cancels the jobs at once.
+an idle runner exits at once. A second SIGTERM cancels the jobs at once, and a third stops the runner outright.
 
 Give the container a stop timeout a minute longer than the grace. Otherwise it is killed in the middle of the
 drain: nothing is reported, and the jobs fail as "runner stopped responding" when their two-minute lease runs out
