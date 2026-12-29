@@ -12,7 +12,7 @@ if grep -q $'\r' "$pins"; then
 fi
 
 for bin in claude-agent-acp codex-acp; do
-  spec="$(grep -E "^@agentclientprotocol/$bin@" "$pins")"
+  spec="$(grep -E "^@agentclientprotocol/$bin@" "$pins")" || { echo "pins.txt has no @agentclientprotocol/$bin" >&2; exit 1; }
   want="${spec##*@}"
   got="$(docker run --rm --entrypoint "$bin" "$image" --version)"
   # claude-agent-acp prints a bare version, codex-acp "<package> <version>".

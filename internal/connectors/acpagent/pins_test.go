@@ -117,6 +117,7 @@ func TestCheckAgentPinsScript(t *testing.T) {
 	for name, tc := range map[string]struct{ pins, wantErr string }{
 		"ok":            {good, ""},
 		"crlf":          {strings.ReplaceAll(good, "\n", "\r\n"), "pins.txt has CRLF line endings"},
+		"missing codex": {strings.Replace(good, "@agentclientprotocol/codex-acp@2.18.0\n", "", 1), "pins.txt has no @agentclientprotocol/codex-acp"},
 		"other version": {strings.Replace(good, "@2.18.0", "@2.19.0", 1), "want 2.19.0"},
 	} {
 		t.Run(name, func(t *testing.T) {
