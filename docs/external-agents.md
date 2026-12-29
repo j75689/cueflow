@@ -34,6 +34,11 @@ servers that failed to list their tools at run start, whose tools may still be s
 Notes (notes__); to find them, search the prefix." Prefixes are explained in
 [agentic-flow.md](agentic-flow.md#11b-external-tools-mcp-servers).
 
+**Permissions.** CueFlow can only refuse what the agent asks about. If the agent offers a session mode named
+`default` (Claude Code, Gemini CLI), every run is put in it before the prompt, whatever `permissions.defaultMode` the
+machine sets, so the agent asks CueFlow before it acts; if the mode can't be set, the run fails. Codex, OpenCode and Goose
+have no such mode and keep their own, so an action they approve by themselves never reaches CueFlow.
+
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a
 runner, inherits the host's environment without CueFlow's own settings: every `CUEFLOW_*` and `DATABASE_*`
 variable is left out, which covers the secret key, the database URLs, the admin and MCP tokens and their

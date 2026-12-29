@@ -136,6 +136,58 @@ func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.N
 	return err
 }
 
+// askModeID is the session mode in which an agent asks its client before every action that needs
+// permission. Claude Code and Gemini CLI both call it "default".
+const askModeID = "default"
+
+// modeOption finds the agent's session mode selector among its config options, for an agent that
+// lists its modes only there.
+func modeOption(opts []acp.SessionConfigOption) (id string, offersAsk bool) {
+	for _, o := range opts {
+		s := o.Select
+		if s == nil || !(s.Category != nil && *s.Category == acp.SessionConfigOptionCategoryMode || string(s.Id) == "mode") {
+			continue
+		}
+		var values []acp.SessionConfigSelectOption
+		if s.Options.Ungrouped != nil {
+			values = append(values, *s.Options.Ungrouped...)
+		}
+		if s.Options.Grouped != nil {
+			for _, g := range *s.Options.Grouped {
+				values = append(values, g.Options...)
+			}
+		}
+		for _, v := range values {
+			if string(v.Value) == askModeID {
+				return string(s.Id), true
+			}
+		}
+	}
+	return "", false
+}
+
+// selectAskMode puts the session in the mode that asks CueFlow for permission. CueFlow's policy only
+// sees what the agent asks about, and an agent may start in a mode that decides by itself
+// (claude-agent-acp starts in "auto" since 0.120), so the mode is always set, whatever the agent says
+// it is in. An agent that offers no such mode (Codex, OpenCode, Goose) keeps its own.
+func selectAskMode(ctx context.Context, conn *acp.ClientSideConnection, sess acp.NewSessionResponse) error {
+	if sess.Modes != nil {
+		for _, m := range sess.Modes.AvailableModes {
+			if string(m.Id) == askModeID {
+				_, err := conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: sess.SessionId, ModeId: m.Id})
+				return err
+			}
+		}
+	}
+	id, ok := modeOption(sess.ConfigOptions)
+	if !ok {
+		return nil
+	}
+	_, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
+		ConfigId: acp.SessionConfigId(id), SessionId: sess.SessionId, Value: acp.SessionConfigValueId(askModeID)}})
+	return err
+}
+
 type Result struct {
 	// AgentName is "name version" as reported by the agent on initialize.
 	AgentName  string
@@ -225,6 +277,12 @@ func Run(ctx context.Context, p Params) Result {
 			fail("select model", err)
 			return res
 		}
+	}
+	// After the model, which can change the mode. Without it the sandbox policy may never be asked, so
+	// a failure ends the run before the agent gets the prompt.
+	if err := selectAskMode(runCtx, proc.Conn, sess); err != nil {
+		fail("select the permission mode that asks CueFlow", err)
+		return res
 	}
 
 	type result struct {
