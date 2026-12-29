@@ -15,6 +15,11 @@ server; shell and file access are refused unless the owner of the machine allows
 On Docker this needs the `agents` image ([docker.md](docker.md#image-variants)); on Cloud Run there is no agent
 CLI, so use a runner instead.
 
+**Gemini CLI.** Google [ended Gemini CLI for personal accounts](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)
+(free, AI Pro and AI Ultra) on 2026-06-18; it still works with an enterprise license or a paid API key. The `gemini`
+preset stays but is no longer tested, and with 0.74.1 it can't use CueFlow's tools: Gemini CLI loads no MCP server in a
+folder it does not trust.
+
 **Tools.** The run's MCP server marks each of CueFlow's own tools with `_meta` `{"anthropic/alwaysLoad": true}`
 (`tools/list`), so Claude Code loads them at the start instead of deferring them behind its tool search, where a
 search that missed could make the agent conclude that a granted tool such as `web_search` does not exist. `cueflow

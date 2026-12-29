@@ -10,6 +10,8 @@ agent 可以改由 Claude Code、Codex、Gemini CLI、OpenCode 或 Goose 執行�
 
 Docker 要用 `agents` 映像（[docker.md](docker.md#映像版本)）；Cloud Run 上沒有 agent CLI，請改用 Runner。
 
+**Gemini CLI**：Google 已在 2026-06-18 [停止個人帳號使用 Gemini CLI](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/)（免費、AI Pro、AI Ultra），只剩企業授權和付費 API key 可用。`gemini` preset 仍保留，但不再測試；而且 0.74.1 用不了 CueFlow 的工具，因為 Gemini CLI 在未信任的資料夾不會載入任何 MCP 伺服器。
+
 **工具。** 每次執行專屬的 MCP 伺服器會在 `tools/list` 為 CueFlow 自己的每個工具加上 `_meta` `{"anthropic/alwaysLoad": true}`，
 讓 Claude Code 一開始就載入，而不是延後到它的工具搜尋才找；搜尋沒找到時，agent 可能因此斷定 `web_search` 這類已授權的工具不存在。
 `cueflow mcp-bridge` 會原封不動轉傳 `_meta`，self-driven agent 的 `/mcp` 每個工具都有。已連接的 MCP 伺服器（`mcp_server` connector）的工具

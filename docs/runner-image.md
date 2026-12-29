@@ -116,7 +116,7 @@ docker compose up -d --force-recreate
 
 Credentials go in `.env`, like the Claude token:
 
-- Gemini CLI: `GEMINI_API_KEY`.
+- Gemini CLI: `GEMINI_API_KEY`, from a paid plan ([no longer tested](external-agents.md#external-agents-acp)).
 - OpenCode: the provider's key, for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
 - Goose: the provider's key, plus `GOOSE_PROVIDER` and `GOOSE_MODEL`.
 

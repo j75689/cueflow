@@ -111,7 +111,7 @@ docker compose up -d --force-recreate
 
 憑證跟 Claude token 一樣放在 `.env`：
 
-- Gemini CLI：`GEMINI_API_KEY`。
+- Gemini CLI：`GEMINI_API_KEY`，需付費方案（[不再測試](external-agents.md#外部-agentacp)）。
 - OpenCode：對應 provider 的金鑰，例如 `ANTHROPIC_API_KEY` 或 `OPENAI_API_KEY`。
 - Goose：對應 provider 的金鑰，加上 `GOOSE_PROVIDER` 和 `GOOSE_MODEL`。
 
