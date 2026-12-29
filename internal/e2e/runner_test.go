@@ -454,6 +454,18 @@ func TestRunnersVersionStatus(t *testing.T) {
 		resp.Header.Get(runnerapi.ExpectedVersionHeader) != version.Version {
 		t.Fatalf("claim: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
 	}
+	org, _ := e.store.DefaultOrg(ctx)
+	var agent store.Agent
+	e.do("POST", "/agents", map[string]any{"name": "A", "slug": "a", "capabilities": []string{"post_deliverables"}}, &agent)
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, &task)
+	if _, err := e.store.CreateRunnerJob(ctx, store.NewRunnerJob{OrgID: org.ID, TaskID: task.ID, Payload: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if resp := post("/jobs/claim", oldToken, runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &now}); resp.StatusCode != http.StatusOK ||
+		resp.Header.Get(runnerapi.ExpectedVersionHeader) != version.Version {
+		t.Fatalf("claim with a job: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
+	}
 	if resp := post("/jobs/claim", oldToken, runnerapi.ClaimRequest{Protocol: 0, Wait: &now}); resp.StatusCode != http.StatusUpgradeRequired ||
 		resp.Header.Get(runnerapi.ExpectedVersionHeader) != "" {
 		t.Fatalf("old protocol claim: %d, header %q", resp.StatusCode, resp.Header.Get(runnerapi.ExpectedVersionHeader))
