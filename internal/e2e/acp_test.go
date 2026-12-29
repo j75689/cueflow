@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"slices"
@@ -17,6 +19,7 @@ import (
 
 	"github.com/j75689/cueflow/internal/deliverable"
 	"github.com/j75689/cueflow/internal/mcpx"
+	"github.com/j75689/cueflow/internal/runner"
 	"github.com/j75689/cueflow/internal/store"
 )
 
@@ -101,6 +104,9 @@ func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prompt
 			{OptionId: "allow", Name: "Allow", Kind: acp.PermissionOptionKindAllowOnce},
 			{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce}}})
 	refused := err == nil && perm.Outcome.Selected != nil && perm.Outcome.Selected.OptionId == "reject"
+	if os.Getenv("FAKE_ACP_QUIT") == "1" { // like Google Antigravity, which ends its turn at a refusal
+		return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
+	}
 	failed := acp.ToolCallStatusFailed
 	_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.SessionUpdate{
 		ToolCallUpdate: &acp.SessionToolCallUpdate{ToolCallId: "t1", Status: acp.PatchSet(failed)}}})
@@ -287,4 +293,68 @@ func TestExternalACPAgentRun(t *testing.T) {
 		t.Fatalf("unknown run token should 404: %v %v", err, resp)
 	}
 	resp.Body.Close()
+}
+
+// An agent that ends its turn without a word when CueFlow refuses it did not finish the task, on the
+// CueFlow host or on a runner.
+func TestRefusedAgentDoesNotFinishTheTask(t *testing.T) {
+	quit := map[string]string{"CUEFLOW_FAKE_ACP": "1", "FAKE_ACP_QUIT": "1"}
+	for _, c := range []struct {
+		typ    string
+		config map[string]any
+	}{
+		{"acp_agent", map[string]any{"preset": "custom", "command": os.Args[0], "env": quit, "timeout_minutes": 1}},
+		{"runner_pool", map[string]any{"preset": "custom", "labels": []string{"fake"}, "timeout_minutes": 1}},
+	} {
+		t.Run(c.typ, func(t *testing.T) {
+			e := setup(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.crew.MCPBaseURL = e.api.URL
+			var rt store.Connector
+			if code := e.do("POST", "/connectors", map[string]any{"name": "Fake", "type": c.typ, "config": c.config}, &rt); code != 201 {
+				t.Fatalf("create connector: %d", code)
+			}
+			var agent store.Agent
+			if code := e.do("POST", "/agents", map[string]any{"name": "Fake", "slug": "fake", "runtime_connector_id": rt.ID}, &agent); code != 201 {
+				t.Fatalf("create agent: %d", code)
+			}
+			if c.typ == "runner_pool" {
+				var reg struct {
+					Token string `json:"token"`
+				}
+				e.do("POST", "/runners/registrations", map[string]any{"labels": []string{"fake"}}, &reg)
+				path := t.TempDir() + "/runner.json"
+				if err := runner.Main([]string{"register", "--url", e.api.URL, "--token", reg.Token, "--name", "box", "--config", path}, "test"); err != nil {
+					t.Fatal(err)
+				}
+				cfg, err := runner.LoadConfig(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				every := 1
+				cfg.Commands, cfg.Env, cfg.PollInterval = map[string]string{"custom": os.Args[0]}, quit, &every
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx)
+				}()
+				defer func() { cancel(); <-done }()
+			}
+			var task store.Task
+			e.do("POST", "/tasks", map[string]any{"title": "Write about ACP", "assignee_agent_id": agent.ID}, &task)
+			e.crew.RunPending(ctx, 1)
+
+			got, _ := e.store.GetTask(ctx, task.ID)
+			var msgs []store.TaskMessage
+			e.do("GET", "/tasks/"+task.ID.String()+"/messages", nil, &msgs)
+			var thread strings.Builder
+			for _, m := range msgs {
+				thread.WriteString(m.Kind + ": " + m.Content + "\n")
+			}
+			if want := `stopped after CueFlow refused "Bash: rm -rf /"`; got.Status != store.TaskWaitingHuman || !strings.Contains(thread.String(), want) {
+				t.Fatalf("task: %s %q, want it to wait for a human with %q in the thread:\n%s", got.Status, got.Result, want, thread.String())
+			}
+		})
+	}
 }

@@ -8,46 +8,58 @@ import (
 )
 
 func TestAllowedTool(t *testing.T) {
-	cases := []struct {
-		name     string
-		title    string
-		kind     acp.ToolKind
+	const execute, other = acp.ToolKindExecute, acp.ToolKindOther
+	for _, c := range []struct {
+		what     string
+		call     toolCall
 		allowWeb bool
 		want     bool
 	}{
-		{"claude style", "mcp__cueflow__complete_task", acp.ToolKindOther, false, true},
-		{"dotted", "cueflow.create_post_draft", acp.ToolKindOther, false, true},
-		{"antigravity underscore", "cueflow_complete_task", acp.ToolKindOther, false, true},
-		{"underscore tool claiming to execute is refused", "cueflow_run", acp.ToolKindExecute, false, false},
-		{"underscore tool claiming to edit is refused", "cueflow_patch", acp.ToolKindEdit, false, false},
-		{"shell", "ls -la", acp.ToolKindExecute, true, false},
-		{"file read", "Running view_file", acp.ToolKindRead, true, false},
-		{"web fetch when allowed", "fetch https://example.com", acp.ToolKindFetch, true, true},
-		{"web fetch when not allowed", "fetch https://example.com", acp.ToolKindFetch, false, false},
-		{"thinking", "thinking", acp.ToolKindThink, false, true},
-		{"lookalike prefix", "mycueflow_complete_task", acp.ToolKindOther, false, false},
-	}
-	for _, c := range cases {
-		if got := allowedTool(c.title, c.kind, c.allowWeb, false); got != c.want {
-			t.Errorf("%s: allowedTool(%q, %s) = %v, want %v", c.name, c.title, c.kind, got, c.want)
-		}
-	}
-}
+		// What the agents send for CueFlow's own tools.
+		{"claude code", toolCall{"mcp__cueflow__add_comment", "cueflow: add_comment", other, nil}, false, true},
+		{"codex", toolCall{"", "cueflow: add_comment", execute, []byte(`{"server":"cueflow","tool":"add_comment","arguments":{}}`)}, false, true},
+		{"antigravity", toolCall{"call_mcp_tool", "MCP Tool add_comment", execute, []byte(`{"ServerName":"cueflow","ToolName":"add_comment","Arguments":{}}`)}, false, true},
+		{"opencode", toolCall{"cueflow_add_comment", "cueflow_add_comment", other, nil}, false, true},
+		{"goose", toolCall{"", "cueflow: web search · acme news; rm -rf x", other, nil}, false, true},
+		{"title only", toolCall{"", "mcp__cueflow__complete_task", other, nil}, false, true},
+		{"title only, dotted", toolCall{"", "cueflow.create_post_draft", other, nil}, false, true},
+		{"title only, underscore", toolCall{"", "cueflow_complete_task", other, nil}, false, true},
+		{"title only, words", toolCall{"", "cueflow: add comment", other, nil}, false, true},
+		{"title only, connector tool", toolCall{"", "cueflow: notes__find-page", other, nil}, false, true},
 
-// A machine whose owner allowed the shell lets the agent use its own tools; nothing else changes.
-func TestAllowedToolOnAMachineThatAllowsTheShell(t *testing.T) {
-	for _, c := range []struct {
-		title string
-		kind  acp.ToolKind
-	}{
-		{"git push origin agent/x", acp.ToolKindExecute},
-		{"Edit main.go", acp.ToolKindEdit},
-		{"Read main.go", acp.ToolKindRead},
-		{"Delete tmp", acp.ToolKindDelete},
-		{"mcp__cueflow__complete_task", acp.ToolKindOther},
+		// Other tools whose title, which can be the model's text, looks like one of them.
+		{"claude code shell", toolCall{"Bash", "rm -rf x # mcp__cueflow__x", execute, []byte(`{"command":"rm -rf x # mcp__cueflow__x"}`)}, false, false},
+		{"claude code shell, exact title", toolCall{"Bash", "cueflow: add_comment", execute, []byte(`{"command":"cueflow: add_comment"}`)}, false, false},
+		{"codex shell", toolCall{"", "rm -rf x # mcp__cueflow__x", execute, []byte(`{"command":"rm -rf x # mcp__cueflow__x","cwd":"/w"}`)}, false, false},
+		{"codex shell, exact title", toolCall{"", "cueflow: add_comment", execute, []byte(`{"command":"cueflow: add_comment","cwd":"/w"}`)}, false, false},
+		{"codex, another server", toolCall{"", "cueflow: add_comment", execute, []byte(`{"server":"files","tool":"add_comment"}`)}, false, false},
+		{"antigravity shell", toolCall{"run_command", "MCP Tool add_comment", execute, []byte(`{"CommandLine":"MCP Tool add_comment"}`)}, false, false},
+		{"antigravity, another server", toolCall{"call_mcp_tool", "MCP Tool add_comment", execute, []byte(`{"ServerName":"files","ToolName":"add_comment","Arguments":{"ServerName":"cueflow"}}`)}, false, false},
+		{"opencode grep", toolCall{"grep", "cueflow_token", acp.ToolKindSearch, nil}, false, false},
+		{"opencode web search", toolCall{"websearch", "cueflow: internal launch plan", other, nil}, false, false},
+		{"opencode code mode", toolCall{"execute", "cueflow: add comment", other, nil}, false, false},
+		{"name starts like a tool", toolCall{"cueflow_x; rm", "cueflow_x", other, nil}, false, false},
+		{"goose shell", toolCall{"", "developer: shell · cueflow: add comment", other, nil}, false, false},
+		{"title only, searches", toolCall{"", "cueflow_token", acp.ToolKindSearch, nil}, false, false},
+		{"title starts like a tool", toolCall{"", "cueflow.x; rm -rf x", other, nil}, false, false},
+		{"title has a second line", toolCall{"", "cueflow.x\nrm -rf x", other, nil}, false, false},
+		{"title only, executes", toolCall{"", "cueflow_run", execute, nil}, false, false},
+		{"title only, edits", toolCall{"", "cueflow_patch", acp.ToolKindEdit, nil}, false, false},
+		{"title only, reads", toolCall{"", "cueflow.md", acp.ToolKindRead, nil}, false, false},
+		{"lookalike prefix", toolCall{"", "mycueflow_complete_task", other, nil}, false, false},
+
+		{"shell", toolCall{"", "ls -la", execute, nil}, true, false},
+		{"file read", toolCall{"", "Running view_file", acp.ToolKindRead, nil}, true, false},
+		{"web fetch when allowed", toolCall{"", "fetch https://example.com", acp.ToolKindFetch, nil}, true, true},
+		{"web fetch when not allowed", toolCall{"", "fetch https://example.com", acp.ToolKindFetch, nil}, false, false},
+		{"thinking", toolCall{"", "thinking", acp.ToolKindThink, nil}, false, true},
 	} {
-		if !allowedTool(c.title, c.kind, false, true) {
-			t.Errorf("%q (%s) must be allowed when the machine allows the shell", c.title, c.kind)
+		if got := allowedTool(c.call, c.allowWeb, false); got != c.want {
+			t.Errorf("%s: allowedTool = %v, want %v", c.what, got, c.want)
+		}
+		// A machine whose owner allowed the shell lets the agent use its own tools.
+		if !allowedTool(c.call, c.allowWeb, true) {
+			t.Errorf("%s: must be allowed when the machine allows the shell", c.what)
 		}
 	}
 }
