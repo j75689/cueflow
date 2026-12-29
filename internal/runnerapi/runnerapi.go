@@ -124,8 +124,10 @@ type JobStatus struct {
 
 type CompleteRequest struct {
 	// StopReason is the ACP stop reason ("end_turn", "cancelled", ...), empty on failure.
-	StopReason   string `json:"stop_reason"`
-	FinalText    string `json:"final_text"`
+	StopReason string `json:"stop_reason"`
+	FinalText  string `json:"final_text"`
+	// Refused is the last action the runner refused, if the agent said nothing after it.
+	Refused      string `json:"refused,omitempty"`
 	AgentName    string `json:"agent_name"`
 	ToolCalls    int    `json:"tool_calls"`
 	InputTokens  int64  `json:"input_tokens"`

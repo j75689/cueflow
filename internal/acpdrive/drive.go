@@ -7,8 +7,11 @@ package acpdrive
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -136,13 +139,78 @@ func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.N
 	return err
 }
 
+// askModes are the session modes in which an agent asks its client before it acts, best first, for a
+// machine that does or does not let the agent work on it. "default" is what Claude Code and Gemini CLI
+// call it. Codex has "read-only": it asks before edits and before a command leaves its sandbox, where
+// its own default ("agent") lets a reviewer model approve both. Where the shell is allowed, Codex keeps
+// its mode, as it may do all that anyway.
+func askModes(allowHost bool) []string {
+	if allowHost {
+		return []string{"default"}
+	}
+	return []string{"default", "read-only"}
+}
+
+// modeOption finds the agent's session mode selector among its config options, for an agent that
+// lists its modes only there, and the modes it offers.
+func modeOption(opts []acp.SessionConfigOption) (id string, modes []string) {
+	for _, o := range opts {
+		s := o.Select
+		if s == nil || !(s.Category != nil && *s.Category == acp.SessionConfigOptionCategoryMode || string(s.Id) == "mode") {
+			continue
+		}
+		var values []acp.SessionConfigSelectOption
+		if s.Options.Ungrouped != nil {
+			values = append(values, *s.Options.Ungrouped...)
+		}
+		if s.Options.Grouped != nil {
+			for _, g := range *s.Options.Grouped {
+				values = append(values, g.Options...)
+			}
+		}
+		for _, v := range values {
+			modes = append(modes, string(v.Value))
+		}
+		return string(s.Id), modes
+	}
+	return "", nil
+}
+
+// selectAskMode puts the session in the mode that asks CueFlow for permission. CueFlow's policy only
+// sees what the agent asks about, and an agent may start in a mode that decides by itself
+// (claude-agent-acp starts in "auto" since 0.120, codex-acp in "agent"), so the mode is always set,
+// whatever the agent says it is in. An agent that offers no such mode (OpenCode, Goose) keeps its own.
+func selectAskMode(ctx context.Context, conn *acp.ClientSideConnection, sess acp.NewSessionResponse, allowHost bool) error {
+	var offered []string
+	if sess.Modes != nil {
+		for _, m := range sess.Modes.AvailableModes {
+			offered = append(offered, string(m.Id))
+		}
+	}
+	option, optionModes := modeOption(sess.ConfigOptions)
+	for _, mode := range askModes(allowHost) {
+		if slices.Contains(offered, mode) {
+			_, err := conn.SetSessionMode(ctx, acp.SetSessionModeRequest{SessionId: sess.SessionId, ModeId: acp.SessionModeId(mode)})
+			return err
+		}
+		if slices.Contains(optionModes, mode) {
+			_, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
+				ConfigId: acp.SessionConfigId(option), SessionId: sess.SessionId, Value: acp.SessionConfigValueId(mode)}})
+			return err
+		}
+	}
+	return nil
+}
+
 type Result struct {
 	// AgentName is "name version" as reported by the agent on initialize.
 	AgentName  string
 	StopReason acp.StopReason
 	FinalText  string
-	ToolCalls  int
-	Usage      *acp.Usage
+	// Refused is the last action CueFlow refused, if the agent said nothing after it.
+	Refused   string
+	ToolCalls int
+	Usage     *acp.Usage
 	// Err is a failure with the step and hints already in the message.
 	Err      error
 	TimedOut bool
@@ -228,6 +296,12 @@ func Run(ctx context.Context, p Params) Result {
 			return res
 		}
 	}
+	// After the model, which can change the mode. Without it the sandbox policy may never be asked, so
+	// a failure ends the run before the agent gets the prompt.
+	if err := selectAskMode(runCtx, proc.Conn, sess, p.AllowHost); err != nil {
+		fail("select the permission mode that asks CueFlow", err)
+		return res
+	}
 
 	type result struct {
 		resp acp.PromptResponse
@@ -276,7 +350,7 @@ wait:
 	res.ToolCalls = client.toolCalls()
 	res.Usage = r.resp.Usage
 	res.StopReason = r.resp.StopReason
-	res.FinalText = client.finalText()
+	res.FinalText, res.Refused = client.final()
 	switch {
 	case ctx.Err() != nil:
 		res.Canceled = true
@@ -304,12 +378,13 @@ type client struct {
 	allowWeb  bool
 	allowHost bool
 
-	mu        sync.Mutex
-	session   string
-	text      strings.Builder // current unflushed agent message
-	last      string          // last flushed agent message (the result on end_turn)
-	calls     int
-	toolTitle map[string]string
+	mu      sync.Mutex
+	session string
+	text    strings.Builder // current unflushed agent message
+	last    string          // last flushed agent message (the result on end_turn)
+	calls   int
+	tools   map[acp.ToolCallId]toolCall
+	refused string // title of the last refused action
 }
 
 func (a *client) setSession(id string) {
@@ -324,10 +399,14 @@ func (a *client) toolCalls() int {
 	return a.calls
 }
 
-func (a *client) finalText() string {
+// final returns the agent's last message, and the last action it was refused if it said nothing since.
+func (a *client) final() (text, refused string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.last
+	if a.last != "" {
+		return a.last, ""
+	}
+	return "", a.refused
 }
 
 // flush writes buffered agent text to the sink as one message.
@@ -344,36 +423,75 @@ func (a *client) flush(ctx context.Context) {
 	}
 }
 
-func isCueflowTool(title string) bool {
-	t := strings.ToLower(title)
-	return strings.Contains(t, "mcp__"+ServerName+"__") || strings.HasPrefix(t, ServerName+".") ||
-		strings.HasPrefix(t, ServerName+"/") || strings.HasPrefix(t, ServerName+":") ||
-		strings.HasPrefix(t, ServerName+"_") // Google Antigravity: cueflow_complete_task
+// toolCall is what the agent has told about one of its tool calls. The title is only for people: an
+// agent may put a shell command there word for word, so it can say anything the model likes.
+type toolCall struct {
+	name, title string
+	kind        acp.ToolKind
+	input       json.RawMessage
 }
 
-// hostTouching kinds act on the machine; a title alone never earns them a pass.
-func hostTouching(kind acp.ToolKind) bool {
-	switch kind {
-	case acp.ToolKindExecute, acp.ToolKindEdit, acp.ToolKindDelete, acp.ToolKindMove:
+var (
+	// ownName is a CueFlow tool's name: Claude Code "mcp__cueflow__add_comment", OpenCode "cueflow_add_comment".
+	ownName = regexp.MustCompile(`^(?:mcp__cueflow__|cueflow_)[A-Za-z0-9_-]+$`)
+	// ownTitle is how an agent that sends no tool name titles one: the server and a tool name, and nothing
+	// else ("cueflow.add_comment"; Codex "cueflow: add_comment"; Goose "cueflow: add comment").
+	ownTitle = regexp.MustCompile(`^(?:mcp__cueflow__|cueflow[._/]|cueflow: ?)[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$`)
+)
+
+// isCueflow reports whether the call is to one of CueFlow's own tools, going by what the agent itself
+// fills in rather than what the model wrote. A name decides alone. Google Antigravity has one name for
+// all MCP tools and gives the server in the input, whose fields it checks. Without a name, Codex gives
+// the server and tool in the input, where its shell has a command. Any other agent has only the title,
+// which counts for a call of no particular kind; Goose appends an argument to it after " · ".
+func (c toolCall) isCueflow() bool {
+	var in struct {
+		AntigravityServer string `json:"ServerName"`
+		CodexServer       string `json:"server"`
+		CodexTool         string `json:"tool"`
+	}
+	_ = json.Unmarshal(c.input, &in)
+	switch {
+	case c.name == "call_mcp_tool":
+		return in.AntigravityServer == ServerName
+	case c.name != "":
+		return ownName.MatchString(c.name)
+	case in.CodexServer == ServerName && c.title == ServerName+": "+in.CodexTool:
 		return true
 	}
-	return false
+	title, _, _ := strings.Cut(c.title, " · ")
+	return (c.kind == "" || c.kind == acp.ToolKindOther) && ownTitle.MatchString(title)
 }
 
 // allowedTool decides whether a permission request is for one of CueFlow's own tools (or a
-// harmless kind). The "cueflow_" naming is not a documented convention, so it is only trusted for
-// tools that do not claim to touch the host.
-func allowedTool(title string, kind acp.ToolKind, allowWeb, allowHost bool) bool {
-	if allowHost {
-		return true // the machine's owner chose to let the agent work here
+// harmless kind).
+func allowedTool(c toolCall, allowWeb, allowHost bool) bool {
+	return allowHost || // the machine's owner chose to let the agent work here
+		c.isCueflow() || c.kind == acp.ToolKindThink || (allowWeb && c.kind == acp.ToolKindFetch)
+}
+
+// update merges what the agent now says about a call into what it said before, and returns it all.
+func (a *client) update(id acp.ToolCallId, name, title acp.Patch[string], kind acp.Patch[acp.ToolKind], input acp.Patch[json.RawMessage]) toolCall {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.tools[id]
+	if v, ok := name.Value(); ok && v != "" {
+		c.name = v
 	}
-	if isCueflowTool(title) {
-		underscoreOnly := strings.HasPrefix(strings.ToLower(title), ServerName+"_")
-		if !underscoreOnly || !hostTouching(kind) {
-			return true
-		}
+	if v, ok := title.Value(); ok && v != "" {
+		c.title = v
 	}
-	return kind == acp.ToolKindThink || (allowWeb && kind == acp.ToolKindFetch)
+	if v, ok := kind.Value(); ok && v != "" {
+		c.kind = v
+	}
+	if v, ok := input.Value(); ok && len(v) > 0 && string(v) != "null" {
+		c.input = v
+	}
+	if a.tools == nil {
+		a.tools = map[acp.ToolCallId]toolCall{}
+	}
+	a.tools[id] = c
+	return c
 }
 
 func (a *client) SessionUpdate(ctx context.Context, n acp.SessionNotification) error {
@@ -390,34 +508,33 @@ func (a *client) SessionUpdate(ctx context.Context, n acp.SessionNotification) e
 		tc := u.ToolCall
 		a.mu.Lock()
 		a.calls++
-		if a.toolTitle == nil {
-			a.toolTitle = map[string]string{}
+		if a.tools == nil {
+			a.tools = map[acp.ToolCallId]toolCall{}
 		}
-		a.toolTitle[string(tc.ToolCallId)] = tc.Title
+		call := toolCall{title: tc.Title, kind: tc.Kind, input: tc.RawInput}
+		if tc.Name != nil {
+			call.name = *tc.Name
+		}
+		a.tools[tc.ToolCallId] = call
 		a.mu.Unlock()
 		// CueFlow's own tools are logged by the MCP server; log only the agent's built-in tools.
-		if !isCueflowTool(tc.Title) {
+		if !call.isCueflow() {
 			a.sink.Say(ctx, "tool_call", "", map[string]any{
 				"tool": tc.Title, "kind": string(tc.Kind), "arguments": tc.RawInput, "external": true})
 		}
 	case u.ToolCallUpdate != nil:
 		tu := u.ToolCallUpdate
+		call := a.update(tu.ToolCallId, tu.Name, tu.Title, tu.Kind, tu.RawInput)
 		status, ok := tu.Status.Value()
 		if !ok || (status != acp.ToolCallStatusCompleted && status != acp.ToolCallStatusFailed) {
 			return nil
 		}
-		a.mu.Lock()
-		title := a.toolTitle[string(tu.ToolCallId)]
-		a.mu.Unlock()
-		if t, ok := tu.Title.Value(); ok {
-			title = t
-		}
-		if isCueflowTool(title) {
+		if call.isCueflow() {
 			return nil
 		}
 		failed := status == acp.ToolCallStatusFailed
 		a.sink.Say(ctx, "tool_result", clip(toolOutputText(tu), 2000),
-			map[string]any{"tool": title, "is_error": failed, "external": true})
+			map[string]any{"tool": call.title, "is_error": failed, "external": true})
 	}
 	return nil
 }
@@ -445,26 +562,21 @@ func toolOutputText(tu *acp.SessionToolCallUpdate) string {
 // enabled; everything touching the host (shell, file reads/edits, deletes, moves) is refused, unless
 // the machine's owner allowed it (allowHost).
 func (a *client) RequestPermission(ctx context.Context, p acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
-	title := ""
-	if t, ok := p.ToolCall.Title.Value(); ok {
-		title = t
+	call := a.update(p.ToolCall.ToolCallId, p.ToolCall.Name, p.ToolCall.Title, p.ToolCall.Kind, p.ToolCall.RawInput)
+	if call.kind == "" {
+		call.kind = acp.ToolKindOther
 	}
-	if title == "" {
-		a.mu.Lock()
-		title = a.toolTitle[string(p.ToolCall.ToolCallId)]
-		a.mu.Unlock()
-	}
-	kind := acp.ToolKindOther
-	if k, ok := p.ToolCall.Kind.Value(); ok {
-		kind = k
-	}
-	if allowedTool(title, kind, a.allowWeb, a.allowHost) {
+	if allowedTool(call, a.allowWeb, a.allowHost) {
 		if out, ok := acpx.AllowOutcome(p.Options); ok {
 			return acp.RequestPermissionResponse{Outcome: out}, nil
 		}
 	}
 	a.sink.System(ctx, fmt.Sprintf("Refused %q (%s) for the external agent: only CueFlow tools%s are permitted.",
-		title, kind, map[bool]string{true: " and web fetch/search", false: ""}[a.allowWeb]))
+		call.title, call.kind, map[bool]string{true: " and web fetch/search", false: ""}[a.allowWeb]))
+	a.flush(ctx)
+	a.mu.Lock()
+	a.refused, a.last = call.title, "" // what it said before the refusal is not its result
+	a.mu.Unlock()
 	return acp.RequestPermissionResponse{Outcome: acpx.RejectOutcome(p.Options)}, nil
 }
 

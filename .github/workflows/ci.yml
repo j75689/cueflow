@@ -46,9 +46,22 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # TestRealAgentsAskCueFlow runs the real agent CLIs against a fake model, so a version that changes
+      # what an agent asks about fails here. It needs no account. Antigravity is not on npm: its version
+      # and checksum are those of the ACP registry (cdn.agentclientprotocol.com/registry).
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: npm install -g $(grep -E '^@agentclientprotocol/' internal/connectors/acpagent/pins.txt)
+      - run: |
+          curl -fsSL --retry 3 -o agy.tar.gz https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.2-5702762789470208/linux-x64/cli_linux_x64.tar.gz
+          echo "5d27b2b25f8a142815bf412d9a0bbde5e0cba4839f04616e6032f142b190736a  agy.tar.gz" | sha256sum -c
+          mkdir agy && tar -xzf agy.tar.gz -C agy && test -x agy/antigravity && echo "$PWD/agy" >> "$GITHUB_PATH"
+        working-directory: ${{ runner.temp }}
       - run: go test -race -count=1 -p 1 ./internal/e2e/
         env:
           CUEFLOW_TEST_BACKEND: sqlite
+          CUEFLOW_TEST_AGENTS: "1"
 
   # Known vulnerabilities reachable from this code (symbol level, so an advisory in a function the
   # binary never calls does not fail the build). The scanner is always the latest: it is the database
@@ -87,6 +100,8 @@ jobs:
       - run: docker build --target runner --build-arg RUNNER_EXTRA_PACKAGES=jq -t cueflow:runner .
       - run: docker run --rm --entrypoint jq cueflow:runner --version
       - run: scripts/check-runner-init.sh cueflow:runner
+      - run: scripts/check-agent-pins.sh cueflow:agents
+      - run: scripts/check-agent-pins.sh cueflow:runner
       # The web and Go stages cross-compile for arm64 (the published agents and runner images); this
       # checks that path without emulation.
       - run: docker buildx build --platform linux/arm64 --target build --output type=cacheonly .

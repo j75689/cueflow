@@ -116,14 +116,14 @@ func (c *Crew) waitRunnerJob(ctx context.Context, run *store.AgentRun, env *runE
 	for !finished {
 		select {
 		case <-ctx.Done():
-			c.stopRunnerJob(context.WithoutCancel(ctx), job.ID, 5*time.Second)
-			return &outcome{kind: "canceled"}
+			res = c.stopRunnerJob(context.WithoutCancel(ctx), job.ID, 5*time.Second)
+			return c.acpOutcome(ctx, run, env, res, timeout)
 		case <-mrun.done:
 			// A terminal tool (complete_task / ask_human / ...) ended the task; the runner stops its
 			// agent and reports the tail of the conversation before we move on. Not with ctx: a call refused
 			// for a lost claim closes done and cancels the run together, and the job must stop either way.
-			c.stopRunnerJob(context.WithoutCancel(ctx), job.ID, 20*time.Second)
-			return c.acpOutcome(ctx, run, env, acpdrive.Result{}, timeout)
+			res = c.stopRunnerJob(context.WithoutCancel(ctx), job.ID, 20*time.Second)
+			return c.acpOutcome(ctx, run, env, res, timeout)
 		case <-handOver:
 			return &outcome{kind: "handover", job: job.ID, token: mrun.token}
 		case <-t.C:
@@ -147,24 +147,30 @@ func (c *Crew) waitRunnerJob(ctx context.Context, run *store.AgentRun, env *runE
 		case store.JobCanceling:
 			// Only we set this; the runner is winding down.
 		default:
-			var cr runnerapi.CompleteRequest
-			if len(cur.Result) > 0 {
-				_ = json.Unmarshal(cur.Result, &cr)
-			}
-			res = acpdrive.Result{
-				AgentName: cr.AgentName, StopReason: acp.StopReason(cr.StopReason), FinalText: cr.FinalText,
-				ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled,
-				Usage: &acp.Usage{InputTokens: cr.InputTokens, OutputTokens: cr.OutputTokens},
-			}
-			if cr.Error != "" {
-				res.Err = errors.New(cr.Error)
-			} else if cur.Status != store.JobDone {
-				res.Err = fmt.Errorf("the runner job ended as %s", cur.Status)
-			}
-			finished = true
+			res, finished = runnerResult(cur), true
 		}
 	}
 	return c.acpOutcome(ctx, run, env, res, timeout)
+}
+
+// runnerResult is what the runner reported about a finished job. A job the server closed itself has no
+// report, only its status.
+func runnerResult(job *store.RunnerJob) acpdrive.Result {
+	var cr runnerapi.CompleteRequest
+	if len(job.Result) > 0 {
+		_ = json.Unmarshal(job.Result, &cr)
+	}
+	res := acpdrive.Result{
+		AgentName: cr.AgentName, StopReason: acp.StopReason(cr.StopReason), FinalText: cr.FinalText, Refused: cr.Refused,
+		ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled,
+		Usage: &acp.Usage{InputTokens: cr.InputTokens, OutputTokens: cr.OutputTokens},
+	}
+	if cr.Error != "" {
+		res.Err = errors.New(cr.Error)
+	} else if job.Status != store.JobDone {
+		res.Err = fmt.Errorf("the runner job ended as %s", job.Status)
+	}
+	return res
 }
 
 // RunnerJobLost reports whether a runner job's run may no longer act on its task (see HoldsClaim),
@@ -210,17 +216,23 @@ func (c *Crew) ApplyRunnerEvents(ctx context.Context, job *store.RunnerJob, even
 }
 
 // stopRunnerJob asks the runner to stop and waits up to grace for it to report; whatever is
-// still open after that is closed by force.
-func (c *Crew) stopRunnerJob(ctx context.Context, id uuid.UUID, grace time.Duration) {
+// still open after that is closed by force. It returns what the runner reported, which holds the run's
+// usage, or an empty result if it did not report in time.
+func (c *Crew) stopRunnerJob(ctx context.Context, id uuid.UUID, grace time.Duration) acpdrive.Result {
 	_ = c.store.StopRunnerJob(ctx, id)
 	deadline := time.Now().Add(grace)
 	for time.Now().Before(deadline) {
-		if j, err := c.store.GetRunnerJob(ctx, id); err != nil || store.JobFinished(j.Status) {
-			return
+		j, err := c.store.GetRunnerJob(ctx, id)
+		if err != nil {
+			return acpdrive.Result{}
+		}
+		if store.JobFinished(j.Status) {
+			return runnerResult(j)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
 	_, _ = c.store.EndRunnerJob(ctx, id, store.JobCanceled, nil)
+	return acpdrive.Result{}
 }
 
 // RunnerPickedUp notes in the task thread which runner took the work.

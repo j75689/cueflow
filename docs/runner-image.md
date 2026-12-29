@@ -48,7 +48,7 @@ USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg \
  && rm -rf /var/lib/apt/lists/*
-RUN npm install -g --omit=dev @google/gemini-cli@0.62.0 opencode-ai \
+RUN npm install -g --omit=dev @google/gemini-cli@0.74.1 opencode-ai \
  && npm cache clean --force
 USER nonroot:nonroot
 ```
@@ -78,10 +78,13 @@ the command has to find it:
 | Preset | Default command | In your image |
 |---|---|---|
 | `claude-code`, `codex` | the adapter in the image | nothing to do |
-| `gemini` | `npx -y @google/gemini-cli@0.62.0 --acp` (downloads it again after every restart) | install `@google/gemini-cli` and map the command to `gemini --acp` |
+| `gemini` | `npx -y @google/gemini-cli@0.74.1 --acp` (downloads it again after every restart) | install `@google/gemini-cli@0.74.1` and map the command to `gemini --acp` |
 | `opencode` | `opencode acp` | install `opencode-ai`; the default command finds it on `PATH` |
 | `goose` | `goose acp` | copy the `goose` binary from its release into `/usr/local/bin` |
 | `custom` | none | map a command (any ACP server) |
+
+The adapter and Gemini CLI versions are pinned in `internal/connectors/acpagent/pins.txt`; the presets and the image
+follow it.
 
 The mapping lives in `runner.json` in the `config` volume, next to the credentials `register` saved there:
 
@@ -113,13 +116,51 @@ docker compose up -d --force-recreate
 
 Credentials go in `.env`, like the Claude token:
 
-- Gemini CLI: `GEMINI_API_KEY`.
+- Gemini CLI: `GEMINI_API_KEY`, from a paid plan ([no longer tested](external-agents.md#external-agents-acp)).
 - OpenCode: the provider's key, for example `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`.
 - Goose: the provider's key, plus `GOOSE_PROVIDER` and `GOOSE_MODEL`.
 
 Each agent process inherits the container's environment, except the `CUEFLOW_*` variables, plus `env` from `runner.json`
 and `CUEFLOW_RUNNER_JOB` (see [Processes a job leaves behind](#processes-a-job-leaves-behind)). Finally, give the pool's
 connector the matching `preset` and labels.
+
+### Changing an adapter or Gemini CLI version
+
+`internal/connectors/acpagent/pins.txt` is the only place the versions live: one `<package>@<version>` per line, `#`
+comments allowed, LF line endings (CRLF is rejected). The `claude-code`, `codex` and `gemini` presets start
+`npx -y <spec>` from it, and the `agents` and `runner` images install the two adapters from it. To bump one, edit its
+line.
+
+Gemini CLI is in no image; it only follows the `gemini` preset. When you bump it, also update every mention of
+its version on this page and the [zh-TW page](zh-TW/runner-image.md); the Go test below fails on one you missed.
+
+Check it before you push:
+
+```bash
+go test ./internal/connectors/acpagent/        # pins.txt, presets, Dockerfile and docs agree
+docker build --target agents -t cueflow:agents .
+scripts/check-agent-pins.sh cueflow:agents     # the image's adapters print the pinned versions
+```
+
+`scripts/check-agent-pins.sh [image]` defaults to `cueflow:agents`; pass `cueflow:runner` for the runner image. CI
+runs the Go tests and runs the script against both images.
+
+A new version can also change what an agent asks CueFlow about. `TestRealAgentsAskCueFlow` runs the real adapters
+against a fake model, with no account, and checks that CueFlow's tools work and that the shell and file edits are
+refused. CI runs it; to run it yourself:
+
+```bash
+npm install -g $(grep '^@agentclientprotocol/' internal/connectors/acpagent/pins.txt)
+CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgentsAskCueFlow ./internal/e2e/
+```
+
+An agent that is not on `PATH` is skipped. Google Antigravity is tested too, at the version set in
+`.github/workflows/ci.yml`.
+
+**Upgrading.** The images now carry `claude-agent-acp` 0.120.1 (was 0.85.1) and `codex-acp` 2.18.0 (was 2.1.1), and
+the `gemini` preset uses Gemini CLI 0.74.1 (was 0.62.0). The `CLAUDE_ACP_VERSION` and `CODEX_ACP_VERSION` build
+arguments of the `agents` stage are gone, so `--build-arg CLAUDE_ACP_VERSION=...` no longer changes anything. To
+build with other versions, edit `pins.txt` and build from that source.
 
 ## Credentials and work directories
 

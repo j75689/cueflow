@@ -37,17 +37,19 @@ RUN export CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 
 # 3. agents: Node.js plus the ACP adapters for Claude Code and Codex, for the
 #    "External agent (ACP)" runtime. Other presets (Gemini CLI, OpenCode...) run via npx or PATH.
+#    The adapter versions come from internal/connectors/acpagent/pins.txt, the presets' pins.
 FROM node:26-bookworm-slim AS agents
-ARG CLAUDE_ACP_VERSION=0.85.1
-ARG CODEX_ACP_VERSION=2.1.1
 # ca-certificates: the Go binary verifies TLS with the system trust store (node images ship without it).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
  && test -s /etc/ssl/certs/ca-certificates.crt
-RUN npm install -g --omit=dev \
-      @agentclientprotocol/claude-agent-acp@${CLAUDE_ACP_VERSION} \
-      @agentclientprotocol/codex-acp@${CODEX_ACP_VERSION} \
+COPY internal/connectors/acpagent/pins.txt /tmp/agent-pins.txt
+RUN if grep -q "$(printf '\r')" /tmp/agent-pins.txt; then echo "pins.txt has CRLF line endings; it must use LF" >&2; exit 1; fi \
+ && specs="$(grep -E '^@agentclientprotocol/(claude-agent-acp|codex-acp)@' /tmp/agent-pins.txt)" \
+ && [ "$(echo "$specs" | wc -l)" -eq 2 ] || { echo "pins.txt: want 2 adapter specs, got: $specs" >&2; exit 1; } \
+ && npm install -g --omit=dev $specs \
+ && rm /tmp/agent-pins.txt \
  && npm cache clean --force \
  && groupadd -g 65532 nonroot && useradd -u 65532 -g nonroot -m -d /home/nonroot nonroot
 COPY --from=build /out/ /usr/local/bin/
