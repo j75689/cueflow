@@ -159,6 +159,13 @@ func (s *Server) runnerAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		runner, err := s.Store.RunnerByToken(r.Context(), tok)
+		if err != nil && !errors.Is(err, domain.ErrNotFound) {
+			// Not a 401: a runner takes that as revoked and stops its agents. The caller is not known, so it
+			// isn't told the error.
+			s.Logger.Error("look up a runner's token", "err", err)
+			WriteError(w, http.StatusServiceUnavailable, "unavailable", "could not check the runner token; try again")
+			return
+		}
 		if err != nil {
 			WriteError(w, http.StatusUnauthorized, "unauthorized", "missing, invalid or revoked runner token")
 			return
