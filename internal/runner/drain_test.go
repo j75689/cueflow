@@ -52,6 +52,7 @@ func TestShutdownGrace(t *testing.T) {
 type jobServer struct {
 	mu        sync.Mutex
 	jobs      []runnerapi.Job
+	expected  string // the X-CueFlow-Expected-Version header on claims, if set
 	claimed   int
 	events    map[string][]runnerapi.Event
 	completed map[string]runnerapi.CompleteRequest
@@ -67,6 +68,9 @@ func (s *jobServer) start(t *testing.T) *httptest.Server {
 		case "claim":
 			_, _ = io.Copy(io.Discard, r.Body)
 			s.claimed++
+			if s.expected != "" {
+				w.Header().Set(runnerapi.ExpectedVersionHeader, s.expected)
+			}
 			if len(s.jobs) == 0 {
 				w.WriteHeader(http.StatusNoContent)
 				return
@@ -274,5 +278,39 @@ func TestIdleRunnerStopsAtOnce(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("an idle runner did not stop at once")
+	}
+}
+
+// A runner older than the server says so once, however many claims tell it; a current one, or a server that
+// does not say, never.
+func TestOutdatedWarningOnce(t *testing.T) {
+	for _, c := range []struct {
+		name, expected string
+		want           int
+	}{
+		{"older", "99.0.0", 1},
+		{"current", "1.0.0", 0},
+		{"server does not say", "", 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := &jobServer{expected: c.expected}
+			never := 0 // long polling: the stand-in answers at once, so claims follow each other quickly
+			cfg := &Config{URL: srv.start(t).URL, Token: "t", Concurrency: 1, PollInterval: &never, Version: "1.0.0"}
+			var logs syncBuffer
+			ctx, cancel := context.WithCancel(context.Background())
+			loopDone := make(chan error, 1)
+			go func() { loopDone <- New(cfg, slog.New(slog.NewTextHandler(&logs, nil))).Loop(ctx, ctx) }()
+			for srv.claims() < 3 {
+				time.Sleep(10 * time.Millisecond)
+			}
+			cancel()
+			<-loopDone
+			if n := strings.Count(logs.String(), "this runner is older than the server"); n != c.want {
+				t.Fatalf("warnings = %d, want %d:\n%s", n, c.want, logs.String())
+			}
+			if c.want == 1 && !strings.Contains(logs.String(), "version=1.0.0 expected=99.0.0") {
+				t.Fatalf("the warning does not name both versions:\n%s", logs.String())
+			}
+		})
 	}
 }

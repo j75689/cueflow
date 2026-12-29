@@ -83,6 +83,9 @@ type Config struct {
 	// second signal cancels them at once; 0 cancels them at once on the first. CUEFLOW_RUNNER_SHUTDOWN_GRACE
 	// overrides it.
 	ShutdownGrace *int `json:"shutdown_grace,omitempty"`
+
+	// expected is told the version the server expects, from the answers that carry it.
+	expected func(version string)
 }
 
 // DefaultShutdownGrace is the crew's default runner job timeout: a job started just before the signal can
@@ -293,7 +296,8 @@ func register(args []string, version string) error {
 	req := runnerapi.RegisterRequest{Token: *token, Name: *name, Version: version, Protocol: runnerapi.ProtocolVersion,
 		Platform: runtime.GOOS + "/" + runtime.GOARCH, Labels: splitList(*labels), Concurrency: *conc}
 	var resp runnerapi.RegisterResponse
-	c := &Config{URL: strings.TrimRight(*url, "/"), Headers: sent}
+	expected := ""
+	c := &Config{URL: strings.TrimRight(*url, "/"), Headers: sent, expected: func(v string) { expected = v }}
 	if err := c.post(context.Background(), "/register", req, &resp, false); err != nil {
 		return err
 	}
@@ -305,6 +309,9 @@ func register(args []string, version string) error {
 	}
 	fmt.Printf("Registered runner %q (labels: %s). Credentials saved to %s.\nStart it with: cueflow runner run\n",
 		resp.Name, strings.Join(resp.Labels, ", "), *cfgPath)
+	if runnerapi.CompareVersion(version, expected) == runnerapi.VersionOutdated {
+		fmt.Printf("This runner (v%s) is older than the server (v%s); update it.\n", version, expected)
+	}
 	return nil
 }
 
@@ -467,6 +474,9 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if v := resp.Header.Get(runnerapi.ExpectedVersionHeader); v != "" && c.expected != nil {
+		c.expected(v) // the server sets it only on answers that accepted the runner
+	}
 	switch {
 	case resp.StatusCode == http.StatusNoContent:
 		return errNoContent
@@ -507,11 +517,23 @@ type Runner struct {
 	proxy *mcpProxy // set while Loop runs, when cfg has headers
 	mu    sync.Mutex
 	jobs  map[string]bool // ids of the jobs whose processes may still be running (see sweep)
+	warn  sync.Once       // the outdated warning
 }
 
 // New returns a runner for cfg (used by `cueflow runner run` and tests).
 func New(cfg *Config, log *slog.Logger) *Runner {
-	return &Runner{cfg: cfg, log: log, jobs: map[string]bool{}}
+	r := &Runner{cfg: cfg, log: log, jobs: map[string]bool{}}
+	cfg.expected = r.expect
+	return r
+}
+
+// expect warns, once, when the server expects a newer version than this runner's.
+func (r *Runner) expect(version string) {
+	if runnerapi.CompareVersion(r.cfg.Version, version) == runnerapi.VersionOutdated {
+		r.warn.Do(func() {
+			r.log.Warn("this runner is older than the server; update it", "version", r.cfg.Version, "expected", version)
+		})
+	}
 }
 
 // Loop claims and runs jobs until claims ends, then waits for running jobs to finish and stops whatever they
