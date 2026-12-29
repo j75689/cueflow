@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -213,6 +214,33 @@ func TestDrainGraceCancelsJobs(t *testing.T) {
 		}
 		if sys := srv.system(id); !strings.Contains(sys, "Runner box shut down before this job finished") {
 			t.Errorf("%s thread was not told the job was canceled by the shutdown: %q", id, sys)
+		}
+	}
+}
+
+// A service manager that signals the whole process tree ends the agent along with the runner: while the runner
+// drains, that job is reported canceled by the shutdown. An agent killed while the runner is not stopping failed.
+func TestKilledAgentIsCanceledWhileDraining(t *testing.T) {
+	for _, draining := range []bool{true, false} {
+		srv := &jobServer{jobs: []runnerapi.Job{{ID: "job-a"}}}
+		claims, stopClaims := context.WithCancel(context.Background())
+		defer stopClaims()
+		executeJob = func(*Runner, context.Context, runnerapi.Job, *sink) acpdrive.Result {
+			if draining {
+				stopClaims()
+			}
+			return acpdrive.Result{Killed: true, Err: errors.New("ACP prompt: peer disconnected before response")}
+		}
+		t.Cleanup(func() { executeJob = (*Runner).execute })
+		grace := 60
+		cfg := &Config{URL: srv.start(t).URL, Token: "t", Name: "box", Concurrency: 1, ShutdownGrace: &grace}
+		New(cfg, slog.New(slog.DiscardHandler)).runJob(claims, context.Background(), runnerapi.Job{ID: "job-a"})
+		res, sys := srv.completed["job-a"], srv.system("job-a")
+		if canceled := res.Canceled && res.Error == "" && strings.Contains(sys, "Runner box shut down before this job finished"); canceled != draining {
+			t.Errorf("draining %v: completion %+v, system events %q", draining, res, sys)
+		}
+		if !draining && (res.Canceled || res.Error == "") {
+			t.Errorf("not draining: completion %+v, want the failure", res)
 		}
 	}
 }

@@ -80,6 +80,17 @@ func (p *Process) Stderr() string { return strings.TrimSpace(p.stderr.String()) 
 // Exited is closed when the process has exited.
 func (p *Process) Exited() <-chan struct{} { return p.exited }
 
+// Signaled reports whether the process has already exited because of a signal. Before Close, that signal came
+// from someone else (a service manager stopping the whole process tree, the OOM killer).
+func (p *Process) Signaled() bool {
+	select {
+	case <-p.exited:
+		return p.cmd.ProcessState.ExitCode() == -1
+	default:
+		return false
+	}
+}
+
 // Close terminates the agent's process group: SIGTERM, then SIGKILL after grace.
 func (p *Process) Close(grace time.Duration) {
 	p.once.Do(func() {

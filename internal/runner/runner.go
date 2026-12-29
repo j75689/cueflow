@@ -661,7 +661,13 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 	res := executeJob(r, jobCtx, job, sk)
 	r.sweep(job.ID)
 	close(done)
-	if res.Canceled && jobs.Err() != nil {
+	shutdown := res.Canceled && jobs.Err() != nil
+	if res.Killed && !res.Canceled && stopping(claims) {
+		// A service manager that signals the whole process tree (systemd's default KillMode=control-group)
+		// ended the agent along with the runner: the job was canceled by the shutdown, it did not fail.
+		res.Canceled, res.Err, shutdown = true, nil, true
+	}
+	if shutdown {
 		sk.System(context.Background(), fmt.Sprintf("Runner %s shut down before this job finished, so the job was canceled.", r.cfg.Name))
 	}
 	// Final flush and completion use their own context: jobs may already be canceled by the shutdown.
@@ -691,6 +697,17 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 		}
 	}
 	log.Info("job finished", "stop", req.StopReason, "error", req.Error)
+}
+
+// stopping reports whether the runner is stopping, waiting a moment for claims to end: a signal sent to the whole
+// process tree may reach the agent just before the runner.
+func stopping(claims context.Context) bool {
+	select {
+	case <-claims.Done():
+		return true
+	case <-time.After(time.Second):
+		return false
+	}
 }
 
 func (r *Runner) execute(ctx context.Context, job runnerapi.Job, sk *sink) acpdrive.Result {

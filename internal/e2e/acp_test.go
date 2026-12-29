@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -39,6 +40,10 @@ type fakeAgent struct {
 }
 
 func runFakeACPAgent() {
+	// CUEFLOW_FAKE_ACP_PIDFILE lets a test signal the agent like a service manager would.
+	if f := os.Getenv("CUEFLOW_FAKE_ACP_PIDFILE"); f != "" {
+		_ = os.WriteFile(f, []byte(strconv.Itoa(os.Getpid())), 0o600)
+	}
 	a := &fakeAgent{cancelled: make(chan struct{})}
 	a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
 	<-a.conn.Done()

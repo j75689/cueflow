@@ -11,8 +11,10 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -638,5 +640,61 @@ func TestRunnerPriority(t *testing.T) {
 	}
 	if _, code := register(map[string]any{"priority": 101}); code != http.StatusBadRequest {
 		t.Fatalf("registration with priority 101: %d, want 400", code)
+	}
+}
+
+// systemd's default KillMode=control-group signals the agents together with the runner. The runner then drains,
+// but its agent is gone: the job ends canceled, as it did before the drain, not failed and retried.
+func TestRunnerStoppedWithItsAgents(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	agent, cfg := runnerAgent(t, e)
+	pidFile := t.TempDir() + "/agent.pid"
+	cfg.Env["CUEFLOW_FAKE_ACP_DELAY"] = "20s"
+	cfg.Env["CUEFLOW_FAKE_ACP_PIDFILE"] = pidFile
+	claims, stopClaims := context.WithCancel(ctx)
+	jobs_, cancelJobs := context.WithCancel(ctx)
+	defer stopClaims()
+	defer cancelJobs()
+	loopDone := make(chan error, 1)
+	go func() {
+		loopDone <- runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(claims, jobs_)
+	}()
+
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Write about ACP", "assignee_agent_id": agent.ID}, &task)
+	crewDone := make(chan error, 1)
+	go func() { crewDone <- e.crew.HandleCrew(ctx) }()
+	pid := 0
+	for deadline := time.Now().Add(15 * time.Second); pid == 0 && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		raw, _ := os.ReadFile(pidFile)
+		pid, _ = strconv.Atoi(string(raw))
+	}
+	if pid == 0 {
+		t.Fatal("the agent did not start")
+	}
+	time.Sleep(time.Second) // the agent is in its prompt
+	stopClaims()            // the runner's first SIGTERM
+	if err := syscall.Kill(pid, syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-loopDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("Loop did not return")
+	}
+	select {
+	case <-crewDone:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the delivery did not return")
+	}
+
+	runs, _ := e.store.ListAgentRuns(ctx, task.ID)
+	var js []store.RunnerJob
+	e.do("GET", "/tasks/"+task.ID.String()+"/runner-jobs", nil, &js)
+	thread := threadText(t, e, task.ID.String())
+	if len(runs) != 1 || runs[0].Status != "CANCELED" || len(js) != 1 || js[0].Status != store.JobCanceled ||
+		!strings.Contains(thread, "Runner box shut down before this job finished") {
+		t.Fatalf("runs %+v, jobs %+v:\n%s", runs, js, thread)
 	}
 }
