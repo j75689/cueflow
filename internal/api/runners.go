@@ -15,6 +15,7 @@ import (
 	"github.com/j75689/cueflow/internal/domain"
 	"github.com/j75689/cueflow/internal/runnerapi"
 	"github.com/j75689/cueflow/internal/store"
+	"github.com/j75689/cueflow/internal/version"
 )
 
 // --- admin side (/api/v1) ---
@@ -25,7 +26,25 @@ func (s *Server) listRunners(w http.ResponseWriter, r *http.Request) {
 		s.Fail(w, err)
 		return
 	}
-	WriteJSON(w, http.StatusOK, runners)
+	views := make([]runnerView, len(runners))
+	for i, rn := range runners {
+		views[i] = viewRunner(rn)
+	}
+	WriteJSON(w, http.StatusOK, views)
+}
+
+// runnerView is a runner as the admin API shows it: with how its version compares with this server's, worked
+// out on every answer so it follows a server upgrade without touching what is stored.
+type runnerView struct {
+	*store.Runner
+	ExpectedVersion string                  `json:"expected_version"`
+	Outdated        bool                    `json:"outdated"`
+	VersionStatus   runnerapi.VersionStatus `json:"version_status"`
+}
+
+func viewRunner(r *store.Runner) runnerView {
+	st := runnerapi.CompareVersion(r.Version, version.Version)
+	return runnerView{Runner: r, ExpectedVersion: version.Version, Outdated: st == runnerapi.VersionOutdated, VersionStatus: st}
 }
 
 type registrationBody struct {
@@ -89,7 +108,7 @@ func (s *Server) updateRunner(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Broker.PublishGlobal("runner.updated", map[string]any{"id": out.ID})
-	WriteJSON(w, http.StatusOK, out)
+	WriteJSON(w, http.StatusOK, viewRunner(out))
 }
 
 func (s *Server) deleteRunner(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +180,12 @@ func protocolOK(w http.ResponseWriter, v int) bool {
 	return true
 }
 
+// expectVersion tells the runner which version this server expects, on the answers that accept it (not on a
+// 426 or 401), so an outdated runner can say so in its log.
+func expectVersion(w http.ResponseWriter) {
+	w.Header().Set(runnerapi.ExpectedVersionHeader, version.Version)
+}
+
 func (s *Server) runnerRegister(w http.ResponseWriter, r *http.Request) {
 	var req runnerapi.RegisterRequest
 	if err := Decode(r, &req); err != nil {
@@ -180,6 +205,7 @@ func (s *Server) runnerRegister(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.Broker.PublishGlobal("runner.updated", map[string]any{"id": runner.ID})
+	expectVersion(w)
 	WriteJSON(w, http.StatusCreated, runnerapi.RegisterResponse{RunnerID: runner.ID.String(), Token: token,
 		Name: runner.Name, Labels: runner.Labels})
 }
@@ -227,10 +253,12 @@ func (s *Server) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			out.ID = job.ID.String()
 			s.Crew.RunnerPickedUp(r.Context(), job.TaskID, runner.Name)
 			s.Broker.Publish(s.Store.TaskOrg(r.Context(), job.TaskID), "task.updated", map[string]any{"id": job.TaskID})
+			expectVersion(w)
 			WriteJSON(w, http.StatusOK, out)
 			return
 		}
 		if wait == 0 {
+			expectVersion(w)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -238,6 +266,7 @@ func (s *Server) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-deadline.C:
+			expectVersion(w)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case <-tick.C:

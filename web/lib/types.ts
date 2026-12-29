@@ -734,6 +734,12 @@ export interface Runner {
   created_at: string;
   online: boolean;
   running_jobs: number;
+  /** The server's version, which every runner is compared with. */
+  expected_version: string;
+  /** True only when version_status is "outdated". */
+  outdated: boolean;
+  /** "unknown" when either version is blank or not semver. */
+  version_status: "current" | "outdated" | "newer" | "unknown";
 }
 
 export interface RunnerRegistration {

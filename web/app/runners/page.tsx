@@ -115,14 +115,23 @@ export default function RunnersPage() {
                         />
                         <span className="truncate text-sm font-medium text-fg">{r.name}</span>
                         {!r.online && <Pill className="bg-subtle text-fg-3">Offline</Pill>}
+                        {r.outdated && (
+                          <span title={`Expected v${r.expected_version}`}>
+                            <Pill className="bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
+                              Outdated
+                            </Pill>
+                          </span>
+                        )}
                       </div>
                       <div className="mt-0.5 ml-[18px] text-xs text-fg-4 tabular-nums">
                         <span className="whitespace-nowrap">{r.platform || "unknown platform"}</span>
-                        {r.version && (
-                          <>
-                            <Sep />
-                            <span className="whitespace-nowrap">v{r.version}</span>
-                          </>
+                        <Sep />
+                        {r.version_status === "unknown" ? (
+                          <span className="whitespace-nowrap" title={r.version || undefined}>
+                            unknown version
+                          </span>
+                        ) : (
+                          <span className="whitespace-nowrap">v{r.version}</span>
                         )}
                         <Sep />
                         <span className="whitespace-nowrap" title={fmtTime(r.last_seen_at)}>
