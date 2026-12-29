@@ -107,7 +107,8 @@ jobs:
           fi
 
           sha256sum -c SHA256SUMS
-          gh release upload "$TAG" $(cut -d' ' -f3 SHA256SUMS) SHA256SUMS --clobber
+          mapfile -t binaries < <(cut -d' ' -f3 SHA256SUMS)
+          gh release upload "$TAG" "${binaries[@]}" SHA256SUMS --clobber
           cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
           # The contract command, as two lines: under bash -e a failure inside an && list would not stop the step.
           cosign verify-blob --bundle SHA256SUMS.sigstore.json --certificate-identity "$IDENTITY" \
