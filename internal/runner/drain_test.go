@@ -246,11 +246,14 @@ func TestKilledAgentIsCanceledWhileDraining(t *testing.T) {
 }
 
 func TestDrainOnSignal(t *testing.T) {
-	type calls struct{ claims, jobs chan struct{} }
+	type calls struct{ claims, jobs, returned chan struct{} }
 	start := func(grace time.Duration) (chan os.Signal, calls) {
 		sigs := make(chan os.Signal, 2)
-		c := calls{make(chan struct{}), make(chan struct{})}
-		go drainOnSignal(sigs, grace, func() { close(c.claims) }, func() { close(c.jobs) }, slog.New(slog.DiscardHandler))
+		c := calls{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+		go func() {
+			drainOnSignal(sigs, grace, func() { close(c.claims) }, func() { close(c.jobs) }, slog.New(slog.DiscardHandler))
+			close(c.returned)
+		}()
 		return sigs, c
 	}
 	within := func(ch chan struct{}, d time.Duration) bool {
@@ -273,11 +276,18 @@ func TestDrainOnSignal(t *testing.T) {
 	if !within(c.jobs, time.Second) {
 		t.Fatal("jobs were not canceled when the grace was over")
 	}
+	if within(c.returned, 100*time.Millisecond) {
+		t.Fatal("returned (so a next signal stops the process) while the canceled jobs may still be reporting")
+	}
+	sigs <- os.Interrupt
+	if !within(c.returned, time.Second) {
+		t.Fatal("did not return on the second signal")
+	}
 
 	sigs, c = start(time.Hour)
 	sigs <- os.Interrupt
 	sigs <- os.Interrupt
-	if !within(c.claims, time.Second) || !within(c.jobs, time.Second) {
+	if !within(c.claims, time.Second) || !within(c.jobs, time.Second) || !within(c.returned, time.Second) {
 		t.Fatal("a second signal did not cancel the jobs at once")
 	}
 
@@ -285,6 +295,13 @@ func TestDrainOnSignal(t *testing.T) {
 	sigs <- os.Interrupt
 	if !within(c.claims, time.Second) || !within(c.jobs, time.Second) {
 		t.Fatal("with no grace the first signal did not cancel the jobs")
+	}
+	if within(c.returned, 100*time.Millisecond) {
+		t.Fatal("with no grace, returned on the first signal: a second one would stop the process while jobs report")
+	}
+	sigs <- os.Interrupt
+	if !within(c.returned, time.Second) {
+		t.Fatal("with no grace, did not return on the second signal")
 	}
 }
 

@@ -388,27 +388,33 @@ func run(args []string, version string) error {
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		drainOnSignal(sigs, c.shutdownGrace(), stopClaims, cancelJobs, logger)
-		signal.Stop(sigs) // one more signal stops the process at once
+		signal.Stop(sigs) // after the second signal, one more stops the process at once
 	}()
 	logger.Info("runner started", "name", c.Name, "server", c.URL, "concurrency", c.Concurrency)
 	return New(c, logger).Loop(claims, jobs)
 }
 
 // drainOnSignal stops claiming on the first signal, then cancels the running jobs when grace has passed or on
-// a second signal.
+// a second signal. It returns on the second signal, so that canceled jobs can report it before a further signal
+// stops the process at once.
 func drainOnSignal(sigs <-chan os.Signal, grace time.Duration, stopClaims, cancelJobs func(), log *slog.Logger) {
 	<-sigs
 	stopClaims()
+	second := false
 	if grace > 0 {
 		log.Info("stopping: no new work; running jobs may finish (signal again to cancel them)", "grace", grace)
 		select {
 		case <-sigs:
+			second = true
 			log.Info("stopping now: canceling running jobs")
 		case <-time.After(grace):
 			log.Info("shutdown grace is over: canceling running jobs", "grace", grace)
 		}
 	}
 	cancelJobs()
+	if !second {
+		<-sigs
+	}
 }
 
 func splitList(s string) []string {
