@@ -97,7 +97,7 @@ func (c *Config) shutdownGrace() time.Duration {
 	if c.ShutdownGrace == nil {
 		return DefaultShutdownGrace
 	}
-	return time.Duration(max(0, *c.ShutdownGrace)) * time.Second
+	return time.Duration(*c.ShutdownGrace) * time.Second
 }
 
 // pollEvery is the wait between empty claims; 0 means long polling.
@@ -138,6 +138,9 @@ func LoadConfig(path string) (*Config, error) {
 	}
 	if c.Concurrency < 1 {
 		c.Concurrency = 1
+	}
+	if c.ShutdownGrace != nil && *c.ShutdownGrace < 0 {
+		return nil, fmt.Errorf("%s: shutdown_grace %d: want a number of seconds (0 cancels jobs at once)", path, *c.ShutdownGrace)
 	}
 	// For a container, where the setting belongs next to the rest of its definition rather than in a
 	// file the registration wrote.

@@ -47,6 +47,12 @@ func TestShutdownGrace(t *testing.T) {
 			t.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q was accepted", bad)
 		}
 	}
+	t.Setenv("CUEFLOW_RUNNER_SHUTDOWN_GRACE", "")
+	for _, bad := range []string{"-5", `"20m"`, "1.5"} {
+		if _, err := LoadConfig(writeConfig(t, base+`,"shutdown_grace":`+bad+"}")); err == nil {
+			t.Errorf(`"shutdown_grace":%s in the file was accepted`, bad)
+		}
+	}
 }
 
 // jobServer hands out its jobs, then has no work; it records claims, events and completions.
