@@ -78,7 +78,7 @@ the command has to find it:
 | Preset | Default command | In your image |
 |---|---|---|
 | `claude-code`, `codex` | the adapter in the image | nothing to do |
-| `gemini` | `npx -y @google/gemini-cli@0.74.1 --acp` (downloads it again after every restart) | install `@google/gemini-cli` and map the command to `gemini --acp` |
+| `gemini` | `npx -y @google/gemini-cli@0.74.1 --acp` (downloads it again after every restart) | install `@google/gemini-cli@0.74.1` and map the command to `gemini --acp` |
 | `opencode` | `opencode acp` | install `opencode-ai`; the default command finds it on `PATH` |
 | `goose` | `goose acp` | copy the `goose` binary from its release into `/usr/local/bin` |
 | `custom` | none | map a command (any ACP server) |

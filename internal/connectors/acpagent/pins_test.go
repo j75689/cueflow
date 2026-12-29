@@ -44,7 +44,8 @@ func TestPresetsUsePins(t *testing.T) {
 
 func TestDocsFollowPins(t *testing.T) {
 	spec := pins["@google/gemini-cli"]
-	re := regexp.MustCompile(`@google/gemini-cli@[0-9][^\s` + "`" + `]*`)
+	// Every mention, with or without a version, must be exactly the pinned spec.
+	re := regexp.MustCompile(`@google/gemini-cli[^\s` + "`" + `]*`)
 	for _, f := range []string{"../../../docs/runner-image.md", "../../../docs/zh-TW/runner-image.md"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
