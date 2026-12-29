@@ -142,6 +142,20 @@ docker compose up -d --force-recreate
 - 把自己設成 non-dumpable 的程序（例如 `ssh-agent`）讀不到環境變數，也會漏掉，而且不會有任何一行 log 提到它。
 - 已結束的程序仍要由父程序回收；父程序不在了，就由 PID 1 回收。Runner 映像的 PID 1 是 [tini](https://github.com/krallin/tini)，會負責回收，compose 不需要 `init: true`。如果留著，tini 會在 Docker 的 init 底下以 PID 2 執行並登記為 child subreaper（映像裡設了 `TINI_SUBREAPER`），所以照樣會回收，tini 也不會印出警告。如果你用 `--entrypoint` 啟動映像，或在自己的映像裡讓 `cueflow runner run` 當 PID 1，請自己加上 init（`init: true`、`docker run --init`），否則這些程序會一直是 zombie，直到容器碰到 pids 上限、agent 再也啟動不了。
 
+## 停止 Runner
+
+收到 SIGTERM（`docker stop`、`docker compose down`、pull 之後重建容器）時，Runner 不再領新工作，讓執行中的任務先做完，最長等它的關機寬限期（`runner.json` 的 `shutdown_grace`，或 `CUEFLOW_RUNNER_SHUTDOWN_GRACE`，單位為秒，預設 20 分鐘）。時間到就取消還在跑的任務並以 0 結束；閒置的 Runner 會立刻結束。第二個 SIGTERM 會立刻取消任務，第三個則直接終止 Runner。
+
+容器的停止逾時請比寬限期多一分鐘。否則容器會在排空到一半時被殺掉：什麼都不會回報，任務要等兩分鐘的租約到期，才以「runner stopped responding」失敗並重試，而以前它們幾秒內就會被取消。預設值都比寬限期短：
+
+| 部署方式 | 預設停止逾時 | 設定 |
+|---|---|---|
+| Docker Compose | 10 秒 | `stop_grace_period: 21m`（在 `deploy/runner/docker-compose.yml`） |
+| `docker run` / `docker stop` | 10 秒 | `docker run --stop-timeout 1260`，或 `docker stop -t 1260` |
+| Kubernetes | 30 秒 | Pod spec 的 `terminationGracePeriodSeconds: 1260` |
+
+等不了那麼久的話，把 `CUEFLOW_RUNNER_SHUTDOWN_GRACE` 設成至少比停止逾時少 60 秒，或設成 `0`，像以前一樣立刻取消任務。tini 會把訊號轉給 Runner。自己有 entrypoint 的衍生映像必須 `exec` cueflow（或把訊號轉給它），否則 Runner 收不到 SIGTERM。
+
 ## 不會變的部分
 
 以 `ghcr.io/j75689/cueflow:runner` 為底的映像可以依賴下面這些。任何一項改變都算 breaking change：
