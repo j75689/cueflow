@@ -47,7 +47,7 @@ USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg \
  && rm -rf /var/lib/apt/lists/*
-RUN npm install -g --omit=dev @google/gemini-cli@0.62.0 opencode-ai \
+RUN npm install -g --omit=dev @google/gemini-cli@0.74.1 opencode-ai \
  && npm cache clean --force
 USER nonroot:nonroot
 ```
@@ -75,10 +75,12 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
 | Preset | 預設指令 | 映像裡要做的事 |
 |---|---|---|
 | `claude-code`、`codex` | 映像內建的橋接器 | 不用做什麼 |
-| `gemini` | `npx -y @google/gemini-cli@0.62.0 --acp`（每次重啟都要重新下載） | 安裝 `@google/gemini-cli`，並把指令對應到 `gemini --acp` |
+| `gemini` | `npx -y @google/gemini-cli@0.74.1 --acp`（每次重啟都要重新下載） | 安裝 `@google/gemini-cli`，並把指令對應到 `gemini --acp` |
 | `opencode` | `opencode acp` | 安裝 `opencode-ai`；預設指令會在 `PATH` 上找到它 |
 | `goose` | `goose acp` | 從 Goose 的 release 下載 `goose` 執行檔，放進 `/usr/local/bin` |
 | `custom` | 無 | 對應一個指令（任何 ACP server 都可以） |
+
+橋接器和 Gemini CLI 的版本固定在 `internal/connectors/acpagent/pins.txt`，preset 和映像都跟著它。
 
 對應寫在 `config` volume 裡的 `runner.json`，跟 `register` 存下的憑證放在一起：
 

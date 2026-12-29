@@ -48,7 +48,7 @@ USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg \
  && rm -rf /var/lib/apt/lists/*
-RUN npm install -g --omit=dev @google/gemini-cli@0.62.0 opencode-ai \
+RUN npm install -g --omit=dev @google/gemini-cli@0.74.1 opencode-ai \
  && npm cache clean --force
 USER nonroot:nonroot
 ```
@@ -78,10 +78,13 @@ the command has to find it:
 | Preset | Default command | In your image |
 |---|---|---|
 | `claude-code`, `codex` | the adapter in the image | nothing to do |
-| `gemini` | `npx -y @google/gemini-cli@0.62.0 --acp` (downloads it again after every restart) | install `@google/gemini-cli` and map the command to `gemini --acp` |
+| `gemini` | `npx -y @google/gemini-cli@0.74.1 --acp` (downloads it again after every restart) | install `@google/gemini-cli` and map the command to `gemini --acp` |
 | `opencode` | `opencode acp` | install `opencode-ai`; the default command finds it on `PATH` |
 | `goose` | `goose acp` | copy the `goose` binary from its release into `/usr/local/bin` |
 | `custom` | none | map a command (any ACP server) |
+
+The adapter and Gemini CLI versions are pinned in `internal/connectors/acpagent/pins.txt`; the presets and the image
+follow it.
 
 The mapping lives in `runner.json` in the `config` volume, next to the credentials `register` saved there:
 
