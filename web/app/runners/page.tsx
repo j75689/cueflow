@@ -123,18 +123,21 @@ export default function RunnersPage() {
                           </span>
                         )}
                       </div>
-                      <div className="mt-0.5 ml-[18px] text-xs text-fg-4 tabular-nums">
-                        <span className="whitespace-nowrap">{r.platform || "unknown platform"}</span>
-                        <Sep />
+                      {/* Wraps between its parts rather than running into the Labels column; a part too long for a line is cut. */}
+                      <div className="mt-0.5 ml-[18px] flex flex-wrap text-xs text-fg-4 tabular-nums">
+                        <span className="max-w-full truncate">{r.platform || "unknown platform"}</span>
                         {r.version_status === "unknown" ? (
-                          <span className="whitespace-nowrap" title={r.version || undefined}>
+                          <span className="max-w-full truncate" title={r.version || undefined}>
+                            <Sep />
                             unknown version
                           </span>
                         ) : (
-                          <span className="whitespace-nowrap">v{r.version}</span>
+                          <span className="max-w-full truncate" title={`v${r.version}`}>
+                            <Sep />v{r.version}
+                          </span>
                         )}
-                        <Sep />
-                        <span className="whitespace-nowrap" title={fmtTime(r.last_seen_at)}>
+                        <span className="max-w-full truncate" title={fmtTime(r.last_seen_at)}>
+                          <Sep />
                           {r.last_seen_at ? `seen ${fmtRelative(r.last_seen_at)}` : "never seen"}
                         </span>
                       </div>
