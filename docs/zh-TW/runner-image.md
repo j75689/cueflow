@@ -82,6 +82,30 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
 
 橋接器和 Gemini CLI 的版本固定在 `internal/connectors/acpagent/pins.txt`，preset 和映像都跟著它。
 
+### 更改橋接器或 Gemini CLI 的版本
+
+版本只記在 `internal/connectors/acpagent/pins.txt` 一個地方：每行一個 `<套件>@<版本>`，可以用 `#` 寫註解，換行必須是 LF（CRLF 會被拒絕）。`claude-code`、`codex`、`gemini` 這幾個 preset 會依它執行 `npx -y <spec>`，`agents` 和 `runner` 映像也依它安裝兩個橋接器。要升級某一個，只改它那一行：
+
+```text
+@agentclientprotocol/claude-agent-acp@0.120.1
+@agentclientprotocol/codex-acp@2.18.0
+@google/gemini-cli@0.74.1
+```
+
+Gemini CLI 不在任何映像裡，只跟著 `gemini` preset 走。本頁只會以固定的版本提到它，所以升級時，這裡和[英文頁](../runner-image.md)的兩處提及也要一起改。
+
+推送前先檢查：
+
+```bash
+go test ./internal/connectors/acpagent/        # pins.txt、preset、Dockerfile 和文件是否一致
+docker build --target agents -t cueflow:agents .
+scripts/check-agent-pins.sh cueflow:agents     # 映像裡的橋接器印出的版本是否就是固定的版本
+```
+
+`scripts/check-agent-pins.sh [映像]` 預設檢查 `cueflow:agents`；要檢查 Runner 映像就傳入 `cueflow:runner`。CI 會跑這些 Go 測試，並對兩個映像各跑一次這個指令稿。
+
+**升級注意。** 映像現在內建 `claude-agent-acp` 0.120.1（原為 0.85.1）和 `codex-acp` 2.18.0（原為 2.1.1），`gemini` preset 使用 Gemini CLI 0.74.1（原為 0.62.0）。`agents` 階段的 `CLAUDE_ACP_VERSION` 和 `CODEX_ACP_VERSION` build 參數已移除，所以 `--build-arg CLAUDE_ACP_VERSION=...` 不會再有任何作用。想用其他版本 build，請改 `pins.txt`，再用那份原始碼 build。
+
 對應寫在 `config` volume 裡的 `runner.json`，跟 `register` 存下的憑證放在一起：
 
 ```json
