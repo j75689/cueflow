@@ -423,9 +423,13 @@ the dashboard stops it at once.
 thread saying so, then exits 0 (at once when idle). They get `shutdown_grace` seconds in `runner.json` (or
 `CUEFLOW_RUNNER_SHUTDOWN_GRACE`, which wins; default 1200, 20 minutes, the default job timeout); then, or on a second
 signal (Ctrl-C twice), the jobs still running are canceled and reported as canceled, and the runner exits 0. `0`
-cancels them at once, as before. Under systemd set `TimeoutStopSec` to at least the grace + 60 s and
-`KillMode=mixed`: the default sends SIGTERM to every process of the unit, agents included, which would end the
-jobs at once. For containers see [runner-image.md](runner-image.md#stopping-the-runner).
+cancels them at once, as before. Under systemd, to let jobs finish set `KillMode=mixed` and `TimeoutStopSec` to at
+least the grace + 60 s (1260 for the default). With the defaults (`KillMode=control-group`) `systemctl stop` sends
+SIGTERM to the agents too: their jobs end at once and are reported as canceled, as before (an agent that catches
+the signal and exits by itself is reported as failed). With `KillMode=mixed` but a `TimeoutStopSec` shorter than
+the grace (default 90 s), systemd kills the runner in the middle of the drain: nothing is reported, and the jobs fail
+as "runner stopped responding" when their two-minute lease runs out and are retried. For containers (Docker's
+10 s and Kubernetes' 30 s defaults) see [runner-image.md](runner-image.md#stopping-the-runner).
 
 **Behind an access proxy.** When CueFlow sits behind a proxy that wants credentials of its own, such as
 Cloudflare Access, give the runner the headers to send. `headers` in `runner.json` are added to every request it
