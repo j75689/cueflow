@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -412,10 +413,66 @@ func TestUpdateSwapFailureKeepsClaiming(t *testing.T) {
 	}
 }
 
+// A signal while the runner drains for an update drops the update: once the jobs end the runner stops with the
+// old binary instead of swapping in the new one, and update.json keeps phase updating for the next start.
+func TestUpdateSignalWhileDrainingDropsUpdate(t *testing.T) {
+	newRelease(t, "9.9.9")
+	started, release := fakeJobs(t)
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}, jobs: []runnerapi.Job{{ID: "job-a"}}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	// Wired as run() does it.
+	passes := &claimPasses{}
+	b.u = newUpdater(b.r, b.cfgPath, b.exe, passes.stop)
+	jobs, cancelJobs := context.WithCancel(context.Background())
+	sigs := make(chan os.Signal, 2)
+	signalDone := make(chan struct{})
+	go func() {
+		drainOnSignal(sigs, time.Hour, passes.stopAll, cancelJobs, slog.New(slog.DiscardHandler))
+		close(signalDone)
+	}()
+	var served error
+	done := make(chan struct{})
+	go func() { served = serve(b.r, b.u, passes, jobs); close(done) }()
+	t.Cleanup(func() {
+		close(sigs) // reads as more signals: cancels the jobs and ends drainOnSignal
+		<-signalDone
+		<-done
+	})
+	<-started
+	srv.wait(t, runnerapi.UpdateDraining)
+	sigs <- syscall.SIGTERM
+	for !passes.stopped() {
+		time.Sleep(time.Millisecond)
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the runner did not stop after its jobs ended")
+	}
+	if served != nil {
+		t.Errorf("serve: %v", served)
+	}
+	select {
+	case <-b.execs:
+		t.Error("exec'd the new binary after the signal")
+	default:
+	}
+	if got, want := srv.states(), []string{runnerapi.UpdateDownloading, runnerapi.UpdateDraining}; !slices.Equal(got, want) {
+		t.Errorf("reports %v, want %v", got, want)
+	}
+	if got := b.file(t, "bin/cueflow"); got != "old binary" {
+		t.Errorf("executable %q", got)
+	}
+	if rec := b.record(t); rec.Phase != phaseUpdating || rec.RequestID != "req-1" {
+		t.Errorf("update.json: %+v", rec)
+	}
+}
+
 // A runner whose process ended in the middle of an update (its loop ended while draining and finish never ran, as
 // after a signal, or it was killed while it downloaded) reports that request failed when it starts again, so that
 // the server's state does not stay draining and an admin can ask again (QA #340 D2). The dropped request is not
-// tried again; a new one is.
+// tried again; a new one is. The signal side is TestUpdateSignalWhileDrainingDropsUpdate.
 func TestUpdateInterruptedReportsFailedOnNextStart(t *testing.T) {
 	newRelease(t, "9.9.9")
 	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}}
