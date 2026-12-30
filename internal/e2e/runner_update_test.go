@@ -67,16 +67,32 @@ func TestRunnerUpdateRequest(t *testing.T) {
 	}
 
 	now := 0
-	claim := func(token, v string) http.Header {
+	claimStatus := func(token, v string, status int) http.Header {
 		t.Helper()
 		resp := e.runnerPost(t, "/jobs/claim", token, runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &now, Version: v})
-		if resp.StatusCode != http.StatusNoContent {
-			t.Fatalf("claim: %d", resp.StatusCode)
+		if resp.StatusCode != status {
+			t.Fatalf("claim: %d, want %d", resp.StatusCode, status)
 		}
 		return resp.Header
 	}
+	claim := func(token, v string) http.Header { t.Helper(); return claimStatus(token, v, http.StatusNoContent) }
 	if h := claim(oldToken, "0.1.0"); h.Get(runnerapi.UpdateHeader) != version.Version || h.Get(runnerapi.UpdateIDHeader) != pending.UpdateRequestID {
 		t.Fatalf("an outdated runner with a pending request is asked to update: %v", h)
+	}
+	// A busy runner gets a job on every claim: the answer that hands one out asks too.
+	org, err := e.store.DefaultOrg(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var task store.Task
+	if err := json.Unmarshal(e.adminDo(t, "POST", "/api/v1/tasks", "admin-secret", map[string]any{"title": "T", "assignee_agent_id": agent.ID}, http.StatusCreated), &task); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.CreateRunnerJob(ctx, store.NewRunnerJob{OrgID: org.ID, TaskID: task.ID, Payload: map[string]any{}}); err != nil {
+		t.Fatal(err)
+	}
+	if h := claimStatus(oldToken, "0.1.0", http.StatusOK); h.Get(runnerapi.UpdateHeader) != version.Version || h.Get(runnerapi.UpdateIDHeader) != pending.UpdateRequestID {
+		t.Fatalf("a claim answered with a job asks an outdated runner with a pending request to update: %v", h)
 	}
 	if h := claim(sameToken, version.Version); h.Get(runnerapi.UpdateHeader) != "" || h.Get(runnerapi.UpdateIDHeader) != "" {
 		t.Fatalf("a runner with no request is not asked: %v", h)

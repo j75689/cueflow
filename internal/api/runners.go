@@ -299,6 +299,7 @@ func (s *Server) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			s.Crew.RunnerPickedUp(r.Context(), job.TaskID, runner.Name)
 			s.Broker.Publish(s.Store.TaskOrg(r.Context(), job.TaskID), "task.updated", map[string]any{"id": job.TaskID})
 			expectVersion(w)
+			offerUpdate(w, runner)
 			WriteJSON(w, http.StatusOK, out)
 			return
 		}
