@@ -19,11 +19,11 @@ Only the latest release and `main` receive fixes. There are no backports.
 
 ## Verifying a release
 
-From the first release after the one that adds `release-binaries.yml`, each GitHub Release carries
+Each GitHub Release after v1.11.0 carries
 `cueflow-linux-amd64`, `cueflow-linux-arm64`, `cueflow-darwin-amd64` and `cueflow-darwin-arm64` (no Windows
 build), a `SHA256SUMS` file and `SHA256SUMS.sigstore.json`, a [Sigstore](https://www.sigstore.dev/) bundle that
 signs `SHA256SUMS` (keyless, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) v3 or
-later). Earlier releases, v1.11.0 included, have none of these. Download the binary and both files, check the
+later). v1.11.0 and earlier have none of these. Download the binary and both files, check the
 signature, then the checksum:
 
 ```bash
@@ -34,8 +34,8 @@ cosign verify-blob --bundle SHA256SUMS.sigstore.json \
   --certificate-identity "https://github.com/j75689/cueflow/.github/workflows/release-binaries.yml@refs/tags/$TAG" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \
   --certificate-github-workflow-trigger push SHA256SUMS \
-&& sha256sum -c --ignore-missing SHA256SUMS
-chmod +x "cueflow-$OS-$ARCH" && "./cueflow-$OS-$ARCH" version    # cueflow X.Y.Z
+&& sha256sum -c --ignore-missing SHA256SUMS \
+&& chmod +x "cueflow-$OS-$ARCH" && "./cueflow-$OS-$ARCH" version    # cueflow X.Y.Z
 ```
 
 The signing identity is this workflow at that tag: `https://github.com/j75689/cueflow/.github/workflows/release-binaries.yml@refs/tags/vX.Y.Z`,
