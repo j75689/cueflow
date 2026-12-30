@@ -83,3 +83,28 @@ func TestVerifySums(t *testing.T) {
 		t.Error("a signature from another trust root was accepted")
 	}
 }
+
+// A Rekor v2 entry carries no time of its own; the timestamp authority's is enough.
+func TestVerifyAcceptsRekorV2(t *testing.T) {
+	vs, err := ca.NewVirtualSigstore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The test Sigstore makes v2 entries only for attestations, so this checks verifySums' options, not the sums.
+	signed, err := vs.AttestHashedRekordV2(releaseWorkflow+"1.12.0", releaseIssuer,
+		[]byte(`{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"test","subject":[{"name":"SHA256SUMS","digest":{"sha256":"`+strings.Repeat("ab", 32)+`"}}],"predicate":{}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := verify.NewShortCertificateIdentity(releaseIssuer, "", releaseWorkflow+"1.12.0", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := newVerifier(vs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := v.Verify(signed, verify.NewPolicy(verify.WithoutArtifactUnsafe(), verify.WithCertificateIdentity(id))); err != nil {
+		t.Errorf("a Rekor v2 entry with a signed timestamp was refused: %v", err)
+	}
+}

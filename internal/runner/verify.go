@@ -54,10 +54,17 @@ func releaseIdentity(v string) (verify.CertificateIdentity, error) {
 	return verify.NewCertificateIdentity(san, issuer, certificate.Extensions{GithubWorkflowTrigger: releaseTrigger})
 }
 
-// verifySums checks that entity signs sums with a certificate of identity, recorded in a transparency log with
-// an integrated timestamp, against the trusted material tm.
+// newVerifier wants a signature recorded in a transparency log, at a time that the log or a timestamp authority
+// vouches for. Either will do: Rekor v2 entries carry no time of their own, and a runner that insisted on one
+// could never update again once Sigstore signs with v2.
+func newVerifier(tm root.TrustedMaterial) (*verify.Verifier, error) {
+	return verify.NewVerifier(tm, verify.WithTransparencyLog(1), verify.WithObserverTimestamps(1))
+}
+
+// verifySums checks that entity signs sums with a certificate of identity (see newVerifier), against the trusted
+// material tm.
 func verifySums(tm root.TrustedMaterial, entity verify.SignedEntity, sums []byte, identity verify.CertificateIdentity) error {
-	v, err := verify.NewVerifier(tm, verify.WithTransparencyLog(1), verify.WithIntegratedTimestamps(1))
+	v, err := newVerifier(tm)
 	if err != nil {
 		return err
 	}
