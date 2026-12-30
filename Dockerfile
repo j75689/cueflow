@@ -65,6 +65,8 @@ ENTRYPOINT ["/usr/local/bin/cueflow"]
 #    RUNNER_EXTRA_PACKAGES adds Debian packages (space-separated) for agents that need a tool or two.
 #    tini is PID 1: it reaps the orphans agents leave behind, which would otherwise stay zombies.
 #    TINI_SUBREAPER lets it reap as PID 2 too, under `init: true`, instead of warning that it can't.
+#    CUEFLOW_RUNNER_UPDATE_MODE=image: the image is updated as one unit, so the runner only reports that the
+#    server wants a newer one (images built FROM this one inherit it); see deploy/runner/README.md.
 FROM agents AS runner
 ARG RUNNER_EXTRA_PACKAGES=""
 USER root
@@ -74,7 +76,7 @@ RUN apt-get update \
  && git config --system credential.helper '!gh auth git-credential' \
  && git config --system --add safe.directory '*' \
  && mkdir -p /work /config && chown nonroot:nonroot /work /config
-ENV CUEFLOW_RUNNER_CONFIG=/config/runner.json TINI_SUBREAPER=1
+ENV CUEFLOW_RUNNER_CONFIG=/config/runner.json TINI_SUBREAPER=1 CUEFLOW_RUNNER_UPDATE_MODE=image
 WORKDIR /work
 USER nonroot:nonroot
 HEALTHCHECK NONE

@@ -43,7 +43,9 @@ Put the Dockerfile next to `deploy/runner/docker-compose.yml`. Install as root a
 end:
 
 ```dockerfile
-FROM ghcr.io/j75689/cueflow:runner
+# The base image's tag: `runner` follows the newest release; `--build-arg CUEFLOW_RUNNER_TAG=1.12.0-runner` picks one.
+ARG CUEFLOW_RUNNER_TAG=runner
+FROM ghcr.io/j75689/cueflow:${CUEFLOW_RUNNER_TAG}
 USER root
 RUN apt-get update \
  && apt-get install -y --no-install-recommends python3 python3-venv ffmpeg \
@@ -62,7 +64,10 @@ docker compose up -d
 ```
 
 `docker compose pull` cannot update an image that exists only on your machine. To pick up a newer base, rebuild with
-`docker build --pull -t my-runner .` and run `docker compose up -d` again.
+`docker build --pull -t my-runner .` and run `docker compose up -d` again. When the server asks the runner to update
+(**Update now**), rebuild for the server's version with
+`docker build --pull --build-arg CUEFLOW_RUNNER_TAG=<version>-runner -t my-runner .`. A watcher on the host can do it
+for you: [Rebuilding your own image](../deploy/runner/README.md#rebuilding-your-own-image).
 
 Install what agents need at build time. At run time the root file system is read-only and the home directory is a
 tmpfs. Anything an agent installs with `npm install -g` or `apt-get` fails, and anything it writes under `~` is gone
@@ -241,6 +246,11 @@ breaking change:
 - `/work` is the working directory. It is where agents work when the shell is allowed.
 - The image runs as user `nonroot`, uid and gid 65532, with `HOME=/home/nonroot`.
 - `apt-get` and `npm` are available, so a derived image can install packages as root.
+- `CUEFLOW_RUNNER_UPDATE_MODE=image`: the runner does not replace its own binary. When the server asks it to update,
+  it reports that it needs the image of the server's version and prints
+  `cueflow-runner: image update needed target=<version> tag=<version>-runner request_id=<id>` to stdout. In
+  `image-exit` mode it then finishes its jobs and exits with code 75, once per request
+  ([details](../deploy/runner/README.md#updating-to-the-servers-version)).
 
 The following may change in any release:
 

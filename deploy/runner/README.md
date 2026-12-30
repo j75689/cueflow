@@ -45,6 +45,69 @@ fail as "runner stopped responding" two minutes later and are retried. `CUEFLOW_
 sets the grace in seconds (`0` cancels jobs at once); keep `stop_grace_period` in `docker-compose.yml` a minute
 longer.
 
+## Updating to the server's version
+
+The Runners page flags a runner older than the server, and **Update now** asks it to update. A runner in this image
+does not replace its own binary: the image is updated as one unit (it sets `CUEFLOW_RUNNER_UPDATE_MODE=image`, and
+images built on it inherit that). The runner reports *image update needed*, and the page shows the tag to pull
+(`<version>-runner`). It keeps working, and prints this line to its log (stdout) once for each request:
+
+```
+cueflow-runner: image update needed target=1.12.0 tag=1.12.0-runner request_id=0f8c6a1e-3b2d-4c5e-9f00-123456789abc
+```
+
+`target` is the server's version and `tag` the image tag of that version. The fields are space-separated
+`key=value` pairs, and the format is kept stable for scripts.
+
+Something on the host has to pull the image and recreate the container. Compose does not do it by itself. Recreating
+lets running jobs finish first (see above).
+
+- **The published image.** Set `CUEFLOW_RUNNER_IMAGE=ghcr.io/j75689/cueflow:<version>-runner` in `.env` to the
+  server's version and run `docker compose pull && docker compose up -d`. With the default moving `runner` tag, a
+  timer (cron, a systemd timer) that runs `docker compose pull -q && docker compose up -d` keeps the runner on the
+  newest release.
+- **`image-exit`.** With `CUEFLOW_RUNNER_UPDATE_MODE=image-exit` in `.env`, the runner also takes no new work after
+  the line, finishes its jobs, prints the line again and exits with code **75**. It does this once per request. With
+  `restart: unless-stopped`, Docker starts the old image again meanwhile, and it keeps working without exiting again
+  for that request. The exit is a signal for a watcher on the host, not an update by itself.
+
+### Rebuilding your own image
+
+An image of your own ([docs/runner-image.md](../../docs/runner-image.md#your-own-dockerfile)) takes the base tag as
+a build argument, so a watcher can rebuild it for the server's version:
+
+```bash
+#!/bin/sh
+# Rebuild my-runner when the runner exits 75 (CUEFLOW_RUNNER_UPDATE_MODE=image-exit).
+set -eu
+cd /path/to/deploy/runner
+docker events --filter type=container --filter event=die     --filter label=com.docker.compose.service=runner --format '{{.Actor.Attributes.exitCode}}' |
+while read -r code; do
+  [ "$code" = 75 ] || continue
+  target=$(docker compose logs --no-log-prefix runner |
+    sed -n 's/^cueflow-runner: image update needed target=\([^ ]*\) .*/\1/p' | tail -n 1)
+  current=$(docker run --rm --entrypoint /usr/local/bin/cueflow my-runner version | cut -d' ' -f2)
+  # Only an x.y.z release newer than what runs now.
+  echo "$target" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || continue
+  [ "$target" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$target" | sort -V | tail -n 1)" = "$target" ] || continue
+  docker build --pull --build-arg CUEFLOW_RUNNER_TAG="$target-runner" -t my-runner .
+  docker compose up -d
+done
+```
+
+Instead of watching for the exit (`image` mode), you can poll the admin API with the admin token and act on
+runners whose `update_state` is `image_update_needed`. Their `update_target` is the version:
+
+```bash
+curl -fsS -H "Authorization: Bearer $CUEFLOW_ADMIN_TOKEN" https://<your CueFlow>/api/v1/runners |
+  jq -r '.[] | select(.name == "docker-runner" and .update_state == "image_update_needed") | .update_target'
+```
+
+The admin API is the source to trust for the version. The log line comes from inside the container, where an agent
+that may use the shell runs as the same user, so a watcher that reads it accepts only an `x.y.z` newer than the
+running version, as above, and builds only from the official base image. Never read the version from
+`/config/update.json`: it is the runner's own state, and agents with `allow_shell` can edit it.
+
 ## Behind Cloudflare Access
 
 If CueFlow is behind Cloudflare Access (or another proxy that wants its own credentials), create a service token
