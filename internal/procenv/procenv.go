@@ -4,9 +4,11 @@
 package procenv
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 )
 
 // Command is exec.Command with the environment of Env(extra...).
@@ -14,6 +16,19 @@ func Command(name string, args []string, extra ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
 	cmd.Env = Env(extra...)
 	return cmd
+}
+
+// CommandContext is Command, killed when ctx ends.
+func CommandContext(ctx context.Context, name string, args []string, extra ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = Env(extra...)
+	return cmd
+}
+
+// Reexec replaces this process with the CueFlow binary at path, run with argv. It is the one process that keeps
+// the whole environment: it is CueFlow itself (a runner restarting into its updated binary), not an agent.
+func Reexec(path string, argv []string) error {
+	return syscall.Exec(path, argv, os.Environ())
 }
 
 // Env is this process's environment without CueFlow's own settings, followed by extra ("K=V", set by the
