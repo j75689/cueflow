@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
@@ -106,32 +107,34 @@ func sumFor(sums []byte, name string) (string, error) {
 
 // downloadRelease downloads release v's binary for this platform to dst (mode 0755) after checking the signature
 // over the release's SHA256SUMS, then that the binary's sha256 is its line there. sigstoreDir caches the trust
-// root. dst is removed on any failure.
-func downloadRelease(ctx context.Context, v, dst, sigstoreDir string) (err error) {
+// root. It returns that sha256; dst is removed on any failure.
+func downloadRelease(ctx context.Context, v, dst, sigstoreDir string) (sum string, err error) {
 	base := releaseBase + "/v" + v + "/"
 	sums, err := fetch(ctx, base+"SHA256SUMS", 1<<20)
 	if err != nil {
-		return err
+		return "", err
 	}
 	sig, err := fetch(ctx, base+"SHA256SUMS.sigstore.json", 1<<20)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if err := verifyRelease(sigstoreDir, sig, sums, v); err != nil {
-		return fmt.Errorf("verify the signature of v%s's SHA256SUMS: %w", v, err)
+		return "", fmt.Errorf("verify the signature of v%s's SHA256SUMS: %w", v, err)
 	}
 	want, err := sumFor(sums, assetName())
 	if err != nil {
-		return err
+		return "", err
 	}
 	body, err := get(ctx, base+assetName())
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer body.Close()
-	f, err := os.OpenFile(dst, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	// A new file, not one (or a symlink) left there by someone else.
+	_ = os.Remove(dst)
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o755)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if cerr := f.Close(); err == nil {
@@ -144,13 +147,30 @@ func downloadRelease(ctx context.Context, v, dst, sigstoreDir string) (err error
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(body, maxBinary+1))
 	if err != nil {
-		return fmt.Errorf("download %s: %w", assetName(), err)
+		return "", fmt.Errorf("download %s: %w", assetName(), err)
 	}
 	if n > maxBinary {
-		return fmt.Errorf("download %s: larger than %d bytes", assetName(), maxBinary)
+		return "", fmt.Errorf("download %s: larger than %d bytes", assetName(), maxBinary)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
-		return fmt.Errorf("%s: sha256 %s, but SHA256SUMS says %s", assetName(), got, want)
+		return "", fmt.Errorf("%s: sha256 %s, but SHA256SUMS says %s", assetName(), got, want)
+	}
+	return want, nil
+}
+
+// checkSum checks that the file at path has sha256 want.
+func checkSum(path, want string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		return fmt.Errorf("%s changed since it was verified: sha256 %s, want %s", filepath.Base(path), got, want)
 	}
 	return nil
 }

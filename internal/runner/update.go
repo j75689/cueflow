@@ -104,6 +104,7 @@ type updater struct {
 	timer   *time.Timer     // rolls back an unconfirmed swap
 	busy    bool            // a request is being handled: others wait until it is done
 	swap    *updateRecord   // set when the new binary is ready and the runner drains for it
+	sum     string          // the signed sha256 of the new binary, checked again right before the swap
 	exit    *imageUpdateError
 }
 
@@ -323,7 +324,8 @@ func (u *updater) handle(target, id string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	next := u.exe + ".new"
-	if err := downloadRelease(ctx, target, next, u.sigstore); err != nil {
+	sum, err := downloadRelease(ctx, target, next, u.sigstore)
+	if err != nil {
 		fail(err)
 		return
 	}
@@ -334,7 +336,7 @@ func (u *updater) handle(target, id string) {
 	}
 	u.report(id, target, runnerapi.UpdateDraining, "")
 	u.mu.Lock()
-	u.swap = &updateRecord{RequestID: id, Target: target, From: cfg.Version}
+	u.swap, u.sum = &updateRecord{RequestID: id, Target: target, From: cfg.Version}, sum
 	u.mu.Unlock()
 	u.r.log.Info("verified the new version; finishing running jobs before restarting into it", "target", target)
 	u.stopClaims()
@@ -354,15 +356,20 @@ func (u *updater) finish() error {
 		return nil
 	}
 	s := u.swap
-	u.report(s.RequestID, s.Target, runnerapi.UpdateRestarting, "")
-	now := time.Now().UTC()
-	u.rec.RequestID, u.rec.Target, u.rec.From, u.rec.Phase, u.rec.SwappedAt, u.rec.Starts, u.rec.Error =
-		s.RequestID, s.Target, s.From, phaseSwapped, &now, 0, ""
-	u.save()
-	err := os.Rename(u.exe, u.exe+".prev")
+	// The new binary sat in a directory the runner's user can write to for the whole drain: what is run must
+	// still be what was verified.
+	err := checkSum(u.exe+".new", u.sum)
 	if err == nil {
-		if err = os.Rename(u.exe+".new", u.exe); err != nil {
-			_ = os.Rename(u.exe+".prev", u.exe)
+		u.report(s.RequestID, s.Target, runnerapi.UpdateRestarting, "")
+		now := time.Now().UTC()
+		u.rec.RequestID, u.rec.Target, u.rec.From, u.rec.Phase, u.rec.SwappedAt, u.rec.Starts, u.rec.Error =
+			s.RequestID, s.Target, s.From, phaseSwapped, &now, 0, ""
+		u.save()
+		// Link, then rename over: the executable is always either the old binary or the new one, even if the
+		// process dies in between.
+		_ = os.Remove(u.exe + ".prev")
+		if err = os.Link(u.exe, u.exe+".prev"); err == nil {
+			err = os.Rename(u.exe+".new", u.exe)
 		}
 	}
 	if err == nil {
@@ -370,6 +377,7 @@ func (u *updater) finish() error {
 		err = execve(u.exe, os.Args)
 		_ = os.Rename(u.exe+".prev", u.exe) // still here: put the old binary back
 	}
+	_ = os.Remove(u.exe + ".new")
 	u.rec.Phase = ""
 	u.markFailed(s.Target, s.RequestID)
 	u.report(s.RequestID, s.Target, runnerapi.UpdateFailed, "swap in the new binary: "+err.Error())

@@ -331,6 +331,39 @@ func TestUpdateBinary(t *testing.T) {
 	}
 }
 
+// A new binary changed during the drain is not swapped in: the old binary keeps running.
+func TestUpdateNewBinaryChangedBeforeSwap(t *testing.T) {
+	newRelease(t, "9.9.9")
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	b.loop(t)
+	srv.wait(t, runnerapi.UpdateDraining)
+	if err := <-b.loopDone; err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(b.dir, "bin/cueflow.new"), []byte("#!/bin/sh\necho 'cueflow 9.9.9'\n# changed\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.u.finish(); err == nil || !strings.Contains(err.Error(), "changed since it was verified") {
+		t.Fatalf("finish: %v", err)
+	}
+	select {
+	case <-b.execs:
+		t.Fatal("ran the changed binary")
+	default:
+	}
+	if b.file(t, "bin/cueflow") != "old binary" || b.file(t, "bin/cueflow.new") != "" || b.file(t, "bin/cueflow.prev") != "" {
+		t.Errorf("executable %q, .new %q, .prev %q", b.file(t, "bin/cueflow"), b.file(t, "bin/cueflow.new"), b.file(t, "bin/cueflow.prev"))
+	}
+	want := []string{runnerapi.UpdateDownloading, runnerapi.UpdateDraining, runnerapi.UpdateFailed}
+	if got := srv.states(); !slices.Equal(got, want) {
+		t.Errorf("reports %v, want %v", got, want)
+	}
+	if rec := b.record(t); rec.Phase != "" || !slices.Contains(rec.Failed, "9.9.9 req-1") {
+		t.Errorf("update.json: %+v", rec)
+	}
+}
+
 // A request that comes while another is being handled is not acted on: one download at a time into <exe>.new.
 func TestUpdateOneAtATime(t *testing.T) {
 	rel := newRelease(t, "9.9.9")
