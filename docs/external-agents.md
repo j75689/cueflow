@@ -139,6 +139,15 @@ machine is used only if it is that version.
 - With `allow_shell` the agents run as the runner's user, so they can write where it can, including its binary. The
   runner only ever installs a release whose signature checks out, but give such a runner a machine or container of
   its own.
+- `CUEFLOW_RUNNER_UPDATE_MODE` picks how the runner updates: `binary` (the default) replaces its own file; `image`
+  only reports *image update needed* and keeps working; `image-exit` also finishes its jobs and exits with code 75.
+  Anything else stops the runner at start. Both image modes are for containers (below).
+- If the download, the signature, the checksum or the swap fails, the runner reports *failed* with the reason and keeps
+  running the old binary. Its progress is kept in `update.json` next to `runner.json`; a request that failed is never
+  retried by itself. Agents with `allow_shell` can edit that file to suppress an update, but nothing in it can make
+  the runner install an unverified binary.
+- **Update now** needs the admin token or Cloudflare Access. On an install with neither, `/api/v1` is open to anyone who
+  can reach it, as for every other admin endpoint. The server itself is never updated this way; you deploy it.
 - In a container the image is updated as a whole instead: [deploy/runner](../deploy/runner/README.md#updating-to-the-servers-version).
 
 To keep the agent away from your own logins, run the runner in a container with its own Claude token, a GitHub token
