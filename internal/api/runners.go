@@ -125,6 +125,34 @@ func (s *Server) deleteRunner(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// requestRunnerUpdate asks an outdated runner to update itself to this server's version: its next claim answer
+// says so. Only the admin (the dashboard) can: runner and agent tokens do not pass s.auth. A runner can only be
+// moved forward, to the version this server runs, and the runner itself still verifies the release and may refuse.
+func (s *Server) requestRunnerUpdate(w http.ResponseWriter, r *http.Request) {
+	id, err := PathID(r)
+	if err != nil {
+		s.Fail(w, err)
+		return
+	}
+	rn, err := s.Store.GetRunner(r.Context(), id)
+	if err != nil {
+		s.Fail(w, err)
+		return
+	}
+	if st := runnerapi.CompareVersion(rn.Version, version.Version); st != runnerapi.VersionOutdated {
+		WriteError(w, http.StatusConflict, "not_outdated",
+			fmt.Sprintf("runner %q runs version %q, which is %s next to this server's %s: only an older runner can be updated", rn.Name, rn.Version, st, version.Version))
+		return
+	}
+	out, err := s.Store.RequestRunnerUpdate(r.Context(), id, version.Version)
+	if err != nil {
+		s.Fail(w, err)
+		return
+	}
+	s.Broker.PublishGlobal("runner.updated", map[string]any{"id": out.ID})
+	WriteJSON(w, http.StatusAccepted, viewRunner(out))
+}
+
 func (s *Server) taskRunnerJobs(w http.ResponseWriter, r *http.Request) {
 	id, err := PathID(r)
 	if err != nil {
@@ -152,6 +180,7 @@ func (s *Server) runnerRoutes(r chi.Router) {
 		r.Post("/jobs/{id}/events", s.runnerEvents)
 		r.Post("/jobs/{id}/heartbeat", s.runnerHeartbeat)
 		r.Post("/jobs/{id}/complete", s.runnerComplete)
+		r.Post("/update", s.runnerUpdate)
 	})
 }
 
@@ -191,6 +220,15 @@ func protocolOK(w http.ResponseWriter, v int) bool {
 // 426 or 401), so an outdated runner can say so in its log.
 func expectVersion(w http.ResponseWriter) {
 	w.Header().Set(runnerapi.ExpectedVersionHeader, version.Version)
+}
+
+// offerUpdate asks the runner to update itself to this server's version while an admin's request for it is
+// pending and it is still older.
+func offerUpdate(w http.ResponseWriter, rn *store.Runner) {
+	if rn.UpdateState == runnerapi.UpdatePending && runnerapi.CompareVersion(rn.Version, version.Version) == runnerapi.VersionOutdated {
+		w.Header().Set(runnerapi.UpdateHeader, version.Version)
+		w.Header().Set(runnerapi.UpdateIDHeader, rn.UpdateRequestID)
+	}
 }
 
 func (s *Server) runnerRegister(w http.ResponseWriter, r *http.Request) {
@@ -266,6 +304,7 @@ func (s *Server) runnerClaim(w http.ResponseWriter, r *http.Request) {
 		}
 		if wait == 0 {
 			expectVersion(w)
+			offerUpdate(w, runner)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -274,6 +313,7 @@ func (s *Server) runnerClaim(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-deadline.C:
 			expectVersion(w)
+			offerUpdate(w, runner)
 			w.WriteHeader(http.StatusNoContent)
 			return
 		case <-tick.C:
@@ -371,5 +411,39 @@ func (s *Server) runnerComplete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A job already closed by the server (canceled, expired) is not an error for the runner.
+	WriteJSON(w, http.StatusOK, map[string]any{"accepted": changed})
+}
+
+// maxUpdateError is the most of a runner's update error that is kept.
+const maxUpdateError = 500
+
+// runnerUpdate records how the runner's update is going. A report for another request than its latest (one an
+// admin has since replaced) is accepted and ignored.
+func (s *Server) runnerUpdate(w http.ResponseWriter, r *http.Request) {
+	var req runnerapi.UpdateReport
+	if err := Decode(r, &req); err != nil {
+		s.Fail(w, err)
+		return
+	}
+	if !protocolOK(w, req.Protocol) {
+		return
+	}
+	if !runnerapi.ReportableUpdateState(req.State) {
+		WriteError(w, http.StatusBadRequest, "invalid_state", fmt.Sprintf("a runner cannot report the update state %q", req.State))
+		return
+	}
+	msg := req.Error
+	if len(msg) > maxUpdateError {
+		msg = strings.ToValidUTF8(msg[:maxUpdateError], "")
+	}
+	runner := runnerFrom(r)
+	changed, err := s.Store.ReportRunnerUpdate(r.Context(), runner.ID, req.RequestID, req.State, msg)
+	if err != nil {
+		s.Fail(w, err)
+		return
+	}
+	if changed {
+		s.Broker.PublishGlobal("runner.updated", map[string]any{"id": runner.ID})
+	}
 	WriteJSON(w, http.StatusOK, map[string]any{"accepted": changed})
 }

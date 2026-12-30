@@ -156,6 +156,8 @@ type RunnerStore interface {
 	ListRunners(ctx context.Context) ([]*Runner, error)
 	UpdateRunner(ctx context.Context, id uuid.UUID, p RunnerPatch) (*Runner, error)
 	ReportRunner(ctx context.Context, r *Runner, version string, concurrency int) (*Runner, bool, error)
+	RequestRunnerUpdate(ctx context.Context, id uuid.UUID, target string) (*Runner, error)
+	ReportRunnerUpdate(ctx context.Context, id uuid.UUID, requestID, state, errMsg string) (bool, error)
 	DeleteRunner(ctx context.Context, id uuid.UUID) error
 	CreateRunnerJob(ctx context.Context, in NewRunnerJob) (*RunnerJob, error)
 	GetRunnerJob(ctx context.Context, id uuid.UUID) (*RunnerJob, error)

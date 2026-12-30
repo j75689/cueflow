@@ -27,6 +27,49 @@ const DefaultPollInterval = 20 // seconds
 // is out of date without a protocol change; runners that do not know it ignore it.
 const ExpectedVersionHeader = "X-CueFlow-Expected-Version"
 
+// UpdateHeader and UpdateIDHeader ask the runner to update itself to the server's version: claim answers carry
+// them while an admin's request for this runner is pending. The value is always the server's own version, never
+// a URL or a hash: the runner knows where its releases are and verifies what it downloads. Runners that do not
+// know them ignore them.
+const (
+	UpdateHeader   = "X-CueFlow-Update"
+	UpdateIDHeader = "X-CueFlow-Update-Id"
+)
+
+// Update states of a runner. Only the server sets UpdatePending; the runner reports the others to /update.
+const (
+	UpdatePending           = "pending"
+	UpdateDownloading       = "downloading"
+	UpdateDraining          = "draining"
+	UpdateRestarting        = "restarting"
+	UpdateUpdated           = "updated"
+	UpdateRolledBack        = "rolled_back"
+	UpdateRefused           = "refused"
+	UpdateFailed            = "failed"
+	UpdateImageUpdateNeeded = "image_update_needed"
+)
+
+// ReportableUpdateState reports whether a runner may report state.
+func ReportableUpdateState(state string) bool {
+	switch state {
+	case UpdateDownloading, UpdateDraining, UpdateRestarting, UpdateUpdated, UpdateRolledBack, UpdateRefused,
+		UpdateFailed, UpdateImageUpdateNeeded:
+		return true
+	}
+	return false
+}
+
+// UpdateReport is what a runner tells the server about the update request RequestID (the UpdateIDHeader it was
+// given); the server ignores a report for any other request than the runner's latest.
+type UpdateReport struct {
+	Protocol  int    `json:"protocol"`
+	RequestID string `json:"request_id"`
+	Target    string `json:"target"`
+	State     string `json:"state"`
+	// Error says why the update was refused, failed or rolled back.
+	Error string `json:"error,omitempty"`
+}
+
 // CodeRunnerRevoked is the error code of the 401 a revoked or disabled runner gets; the runner then stops its
 // agents. Servers before it sent "unauthorized", also when they only failed to look the token up, so a runner
 // must not stop work on that.

@@ -129,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 		r.Post("/runners/registrations", s.createRegistration)
 		r.Patch("/runners/{id}", s.updateRunner)
 		r.Delete("/runners/{id}", s.deleteRunner)
+		r.Post("/runners/{id}/update", s.requestRunnerUpdate)
 
 		r.Get("/usage", s.usage)
 
