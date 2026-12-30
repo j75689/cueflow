@@ -235,8 +235,14 @@ function PriorityInput({ runner, onSave }: { runner: Runner; onSave: (n: number)
   );
 }
 
+// unclaimed reports whether an update request has waited longer than a few claims for the runner to take it:
+// runners from before self-update never do, and a runner with every slot busy does not claim.
+const unclaimed = (r: Runner) =>
+  r.update_state === "pending" && !!r.update_state_at && Date.now() - Date.parse(r.update_state_at) > 2 * 60_000;
+
 // updating reports whether the runner is working on an update request.
-const updating = (r: Runner) => ["pending", "downloading", "draining", "restarting"].includes(r.update_state);
+const updating = (r: Runner) =>
+  ["pending", "downloading", "draining", "restarting"].includes(r.update_state) && !unclaimed(r);
 
 const updateSteps: Partial<Record<Runner["update_state"], string>> = {
   pending: "requested",
@@ -273,7 +279,9 @@ function UpdateStatus({ runner: r, onUpdate }: { runner: Runner; onUpdate: () =>
       tone = "text-red-600 dark:text-red-400";
       break;
     default:
-      text = `Updating to ${v}: ${updateSteps[r.update_state]}`;
+      text = unclaimed(r)
+        ? `Update to ${v} not picked up yet: the runner may predate self-update, or be busy with every slot`
+        : `Updating to ${v}: ${updateSteps[r.update_state]}`;
   }
   if (!text && !canUpdate) return null;
   return (
