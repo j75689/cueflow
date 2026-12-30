@@ -27,7 +27,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -421,15 +420,14 @@ func run(args []string, version string) error {
 	c.Version = version
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	// Jobs do not end with the signal: they get the shutdown grace to finish, while no new work is claimed.
-	claims, stopClaims := context.WithCancel(context.Background())
-	defer stopClaims()
+	passes := &claimPasses{}
+	defer passes.stopAll()
 	jobs, cancelJobs := context.WithCancel(context.Background())
 	defer cancelJobs()
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	var signaled atomic.Bool
 	go func() {
-		drainOnSignal(sigs, c.shutdownGrace(), func() { signaled.Store(true); stopClaims() }, cancelJobs, logger)
+		drainOnSignal(sigs, c.shutdownGrace(), passes.stopAll, cancelJobs, logger)
 		signal.Stop(sigs) // after the second signal, one more stops the process at once
 	}()
 	exe, err := executable()
@@ -437,15 +435,12 @@ func run(args []string, version string) error {
 		return err
 	}
 	r := New(c, logger)
-	u := newUpdater(r, *cfgPath, exe, stopClaims)
+	u := newUpdater(r, *cfgPath, exe, passes.stop)
 	if err := u.start(); err != nil {
-		return err
+		logger.Error("could not roll back the update; this version keeps running", "err", err)
 	}
 	logger.Info("runner started", "name", c.Name, "server", c.URL, "concurrency", c.Concurrency)
-	if err := r.Loop(claims, jobs); err != nil || signaled.Load() {
-		return err // told to stop: an update it was draining for is dropped
-	}
-	return u.finish()
+	return serve(r, u, passes, jobs)
 }
 
 // drainOnSignal stops claiming on the first signal, then cancels the running jobs when grace has passed or on

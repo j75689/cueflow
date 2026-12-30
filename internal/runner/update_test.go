@@ -322,7 +322,7 @@ func TestUpdateBinary(t *testing.T) {
 		t.Errorf("update.json at the re-exec: %+v", c.rec)
 	}
 	// The stub's exec failed: the old binary is put back and the update reported failed.
-	if !errors.Is(err, errExecStub) || b.file(t, "bin/cueflow") != "old binary" {
+	if err != nil || b.file(t, "bin/cueflow") != "old binary" {
 		t.Errorf("after a failed exec: %v, executable %q", err, b.file(t, "bin/cueflow"))
 	}
 	want := []string{runnerapi.UpdateDownloading, runnerapi.UpdateDraining, runnerapi.UpdateRestarting, runnerapi.UpdateFailed}
@@ -344,7 +344,7 @@ func TestUpdateNewBinaryChangedBeforeSwap(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(b.dir, "bin/cueflow.new"), []byte("#!/bin/sh\necho 'cueflow 9.9.9'\n# changed\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.u.finish(); err == nil || !strings.Contains(err.Error(), "changed since it was verified") {
+	if err := b.u.finish(); err != nil {
 		t.Fatalf("finish: %v", err)
 	}
 	select {
@@ -359,8 +359,56 @@ func TestUpdateNewBinaryChangedBeforeSwap(t *testing.T) {
 	if got := srv.states(); !slices.Equal(got, want) {
 		t.Errorf("reports %v, want %v", got, want)
 	}
+	if rep := srv.wait(t, runnerapi.UpdateFailed); !strings.Contains(rep.Error, "changed since it was verified") {
+		t.Errorf("failed with %q", rep.Error)
+	}
 	if rec := b.record(t); rec.Phase != "" || !slices.Contains(rec.Failed, "9.9.9 req-1") {
 		t.Errorf("update.json: %+v", rec)
+	}
+}
+
+// A runner whose swap fails after the drain goes back to claiming with the old binary, as `cueflow runner run`
+// does (QA #340 D1: it used to exit), and does not act on the same request again.
+func TestUpdateSwapFailureKeepsClaiming(t *testing.T) {
+	newRelease(t, "9.9.9")
+	started, release := fakeJobs(t)
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}, jobs: []runnerapi.Job{{ID: "job-a"}}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	passes := &claimPasses{}
+	b.u = newUpdater(b.r, b.cfgPath, b.exe, passes.stop)
+	jobs, cancelJobs := context.WithCancel(context.Background())
+	var served error
+	done := make(chan struct{})
+	go func() { served = serve(b.r, b.u, passes, jobs); close(done) }()
+	t.Cleanup(func() {
+		passes.stopAll()
+		cancelJobs()
+		<-done
+	})
+	<-started
+	srv.wait(t, runnerapi.UpdateDraining)
+	// Changed while the runner waits for job-a: the check right before the swap refuses it.
+	if err := os.WriteFile(filepath.Join(b.dir, "bin/cueflow.new"), []byte("#!/bin/sh\necho 'cueflow 9.9.9'\n# changed\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	srv.wait(t, runnerapi.UpdateFailed)
+	srv.keepsClaiming(t)
+	select {
+	case <-done:
+		t.Fatalf("the runner stopped after a failed swap: %v", served)
+	default:
+	}
+	srv.mu.Lock()
+	srv.offer = [2]string{"9.9.9", "req-1"}
+	srv.mu.Unlock()
+	srv.keepsClaiming(t)
+	time.Sleep(200 * time.Millisecond)
+	if got, want := srv.states(), []string{runnerapi.UpdateDownloading, runnerapi.UpdateDraining, runnerapi.UpdateFailed}; !slices.Equal(got, want) {
+		t.Errorf("reports %v, want %v", got, want)
+	}
+	if b.file(t, "bin/cueflow") != "old binary" || b.file(t, "bin/cueflow.new") != "" {
+		t.Errorf("executable %q, .new %q", b.file(t, "bin/cueflow"), b.file(t, "bin/cueflow.new"))
 	}
 }
 

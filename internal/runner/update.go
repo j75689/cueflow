@@ -343,8 +343,8 @@ func (u *updater) handle(target, id string) {
 }
 
 // finish runs once the loop has drained for an update: in image-exit mode it returns the error that exits with
-// ExitImageUpdate; for a binary it swaps in the new one and runs it, returning only if that failed. Otherwise
-// it does nothing.
+// ExitImageUpdate; for a binary it swaps in the new one and runs it. If that fails, the update is reported failed
+// and finish returns nil: this version keeps running and claims again.
 func (u *updater) finish() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -378,10 +378,74 @@ func (u *updater) finish() error {
 		_ = os.Rename(u.exe+".prev", u.exe) // still here: put the old binary back
 	}
 	_ = os.Remove(u.exe + ".new")
+	u.r.log.Error("could not swap in the new binary; this version keeps running", "target", s.Target, "err", err)
+	u.swap, u.sum = nil, ""
 	u.rec.Phase = ""
 	u.markFailed(s.Target, s.RequestID)
 	u.report(s.RequestID, s.Target, runnerapi.UpdateFailed, "swap in the new binary: "+err.Error())
-	return fmt.Errorf("update to v%s: %w", s.Target, err)
+	return nil
+}
+
+// claimPasses gives each pass of the runner's loop its own claims context: stop ends the current pass (an update
+// drains it), stopAll ends it and every pass after it (the runner was told to stop).
+type claimPasses struct {
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	all    bool
+}
+
+// next starts a pass; false once stopAll was called.
+func (p *claimPasses) next() (context.Context, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.all {
+		return nil, false
+	}
+	var ctx context.Context
+	ctx, p.cancel = context.WithCancel(context.Background())
+	return ctx, true
+}
+
+func (p *claimPasses) stop() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.cancel != nil {
+		p.cancel()
+	}
+}
+
+func (p *claimPasses) stopAll() {
+	p.mu.Lock()
+	p.all = true
+	p.mu.Unlock()
+	p.stop()
+}
+
+func (p *claimPasses) stopped() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.all
+}
+
+// serve runs r's loop until the runner is told to stop or an update ends it. After a drain for an update, finish
+// carries it out; if this version is still running then, the loop claims again. An update drained for when the
+// runner is told to stop is dropped.
+func serve(r *Runner, u *updater, passes *claimPasses, jobs context.Context) error {
+	for {
+		claims, ok := passes.next()
+		if !ok {
+			return nil
+		}
+		if err := r.Loop(claims, jobs); err != nil {
+			return err
+		}
+		if passes.stopped() {
+			return nil
+		}
+		if err := u.finish(); err != nil {
+			return err
+		}
+	}
 }
 
 // smokeTest checks that the binary at path runs and is version v.
