@@ -412,6 +412,51 @@ func TestUpdateSwapFailureKeepsClaiming(t *testing.T) {
 	}
 }
 
+// A runner stopped in the middle of an update (a signal while it drains, or killed while it downloads) reports
+// that request failed when it starts again, so that the server's state does not stay draining and an admin can
+// ask again (QA #340 D2). The dropped request is not tried again; a new one is.
+func TestUpdateInterruptedReportsFailed(t *testing.T) {
+	newRelease(t, "9.9.9")
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	b.loop(t)
+	srv.wait(t, runnerapi.UpdateDraining)
+	if err := <-b.loopDone; err != nil { // told to stop: finish is not called
+		t.Fatal(err)
+	}
+	b.restart()
+	if err := b.u.start(); err != nil {
+		t.Fatal(err)
+	}
+	rep := srv.wait(t, runnerapi.UpdateFailed)
+	if rep.RequestID != "req-1" || rep.Target != "9.9.9" || !strings.Contains(rep.Error, "stopped before the update finished") {
+		t.Errorf("failed report: %+v", rep)
+	}
+	if b.file(t, "bin/cueflow") != "old binary" || b.file(t, "bin/cueflow.new") != "" {
+		t.Errorf("executable %q, .new %q", b.file(t, "bin/cueflow"), b.file(t, "bin/cueflow.new"))
+	}
+	if rec := b.record(t); rec.Phase != "" || !slices.Contains(rec.Failed, "9.9.9 req-1") {
+		t.Errorf("update.json: %+v", rec)
+	}
+	b.u.offer("9.9.9", "req-1")
+	time.Sleep(200 * time.Millisecond)
+	if got := srv.states(); len(got) != 3 {
+		t.Fatalf("the dropped request was tried again: %v", got)
+	}
+	b.u.offer("9.9.9", "req-2")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		srv.mu.Lock()
+		last := srv.reports[len(srv.reports)-1]
+		srv.mu.Unlock()
+		if last.RequestID == "req-2" && last.State == runnerapi.UpdateDraining {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a new request is not acted on: %v", srv.states())
+		}
+	}
+}
+
 // A request that comes while another is being handled is not acted on: one download at a time into <exe>.new.
 func TestUpdateOneAtATime(t *testing.T) {
 	rel := newRelease(t, "9.9.9")

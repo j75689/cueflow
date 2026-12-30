@@ -53,6 +53,7 @@ func imageUpdateLine(target, id string) string {
 
 // Phases of update.json.
 const (
+	phaseUpdating   = "updating"    // downloading or draining: a start that finds it was stopped before the swap
 	phaseSwapped    = "swapped"     // the new binary runs and has not confirmed yet
 	phaseRolledBack = "rolled_back" // the old binary is back; it reports so
 	phaseImageExit  = "image_exit"  // exited once for this request
@@ -191,18 +192,19 @@ func (u *updater) report(id, target, state, msg string) {
 }
 
 // start runs before the loop. A new binary that has not confirmed yet counts this start and has confirmWithin
-// to confirm, but is rolled back at once on its maxStarts-th start. An old binary that is back reports so.
+// to confirm, but is rolled back at once on its maxStarts-th start. An old binary that is back reports so, and
+// one stopped in the middle of an update reports that update failed, so that an admin can ask again.
 func (u *updater) start() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.load()
 	switch u.rec.Phase {
+	case phaseUpdating:
+		u.abandon("the runner stopped before the update finished")
 	case phaseSwapped:
 		if runnerapi.CompareVersion(u.r.cfg.Version, u.rec.Target) != runnerapi.VersionCurrent {
-			// Not the binary the update put there: someone replaced it since.
-			u.r.log.Warn("the update to this version did not take; dropping it", "version", u.r.cfg.Version, "target", u.rec.Target)
-			u.rec.Phase = ""
-			u.save()
+			// Not the binary the update put there: it stopped before the swap, or someone replaced it since.
+			u.abandon(fmt.Sprintf("the update did not take: this runner runs %q", u.r.cfg.Version))
 			return nil
 		}
 		u.rec.Starts++
@@ -228,6 +230,17 @@ func (u *updater) start() error {
 		go u.report(rec.RequestID, rec.Target, runnerapi.UpdateRolledBack, rec.Error)
 	}
 	return nil
+}
+
+// abandon gives up on the update in update.json, which this process will not finish: this version keeps
+// running, and the request is reported failed and not tried again. The caller holds u.mu.
+func (u *updater) abandon(reason string) {
+	rec := u.rec
+	u.r.log.Warn("dropping an unfinished update; this version keeps running", "target", rec.Target, "reason", reason)
+	_ = os.Remove(u.exe + ".new")
+	u.rec.Phase = ""
+	u.markFailed(rec.Target, rec.RequestID)
+	go u.report(rec.RequestID, rec.Target, runnerapi.UpdateFailed, reason)
 }
 
 // rollback puts the previous binary back and runs it; it returns only if that failed. The caller holds u.mu.
@@ -315,11 +328,16 @@ func (u *updater) handle(target, id string) {
 	fail := func(err error) {
 		u.r.log.Error("update failed; this version keeps running", "target", target, "err", err)
 		u.mu.Lock()
+		u.rec.Phase = ""
 		u.markFailed(target, id)
 		u.mu.Unlock()
 		u.report(id, target, runnerapi.UpdateFailed, err.Error())
 	}
 	u.r.log.Info("updating to the server's version", "target", target)
+	u.mu.Lock()
+	u.rec.RequestID, u.rec.Target, u.rec.From, u.rec.Phase = id, target, cfg.Version, phaseUpdating
+	u.save()
+	u.mu.Unlock()
 	u.report(id, target, runnerapi.UpdateDownloading, "")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
@@ -429,7 +447,7 @@ func (p *claimPasses) stopped() bool {
 
 // serve runs r's loop until the runner is told to stop or an update ends it. After a drain for an update, finish
 // carries it out; if this version is still running then, the loop claims again. An update drained for when the
-// runner is told to stop is dropped.
+// runner is told to stop is dropped: the next start reports it failed.
 func serve(r *Runner, u *updater, passes *claimPasses, jobs context.Context) error {
 	for {
 		claims, ok := passes.next()
