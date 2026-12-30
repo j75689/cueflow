@@ -10,19 +10,23 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	acp "github.com/coder/acp-go-sdk"
 
 	"github.com/j75689/cueflow/internal/acpx"
 	"github.com/j75689/cueflow/internal/connector"
+	"github.com/j75689/cueflow/internal/procenv"
 )
 
 type preset struct {
 	command string
-	// binary, when found on PATH (e.g. preinstalled in the Docker image), is run instead of npx.
-	binary string
+	// binary, when found on PATH (e.g. preinstalled in the Docker image) and its --version is version (the pin),
+	// is run instead of npx.
+	binary, version string
 	// keyEnv receives the API key field; tokenEnv the OAuth token field.
 	keyEnv, tokenEnv []string
 	// authMethod is passed to ACP authenticate when an API key is configured.
@@ -58,12 +62,42 @@ func pin(pkg string) string {
 	return spec
 }
 
+// pinVersion is pkg's pinned version.
+func pinVersion(pkg string) string { return strings.TrimPrefix(pin(pkg), pkg+"@") }
+
+// versionOutput is what `path --version` prints; tests replace it.
+var versionOutput = func(path string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := procenv.CommandContext(ctx, path, []string{"--version"}).Output()
+	return string(out)
+}
+
+// pinnedCache remembers pinned's answers by path, modification time and version.
+var pinnedCache sync.Map
+
+// pinned reports whether the program at path says it is version. Another version (a global install of its own)
+// is not used: the runner and its adapters are updated together, as the pair the release was tested with.
+func pinned(path, version string) bool {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	key := fmt.Sprintf("%s\x00%d\x00%s", path, fi.ModTime().UnixNano(), version)
+	if ok, found := pinnedCache.Load(key); found {
+		return ok.(bool)
+	}
+	ok := slices.Contains(strings.Fields(versionOutput(path)), version)
+	pinnedCache.Store(key, ok)
+	return ok
+}
+
 // Versions come from pins.txt; override with the Command field.
 var presets = map[string]preset{
 	"claude-code": {command: "npx -y " + pin("@agentclientprotocol/claude-agent-acp"), binary: "claude-agent-acp",
-		keyEnv: []string{"ANTHROPIC_API_KEY"}, tokenEnv: []string{"CLAUDE_CODE_OAUTH_TOKEN"}},
+		version: pinVersion("@agentclientprotocol/claude-agent-acp"), keyEnv: []string{"ANTHROPIC_API_KEY"}, tokenEnv: []string{"CLAUDE_CODE_OAUTH_TOKEN"}},
 	"codex": {command: "npx -y " + pin("@agentclientprotocol/codex-acp"), binary: "codex-acp",
-		keyEnv: []string{"OPENAI_API_KEY", "CODEX_API_KEY"}, authMethod: "api-key"},
+		version: pinVersion("@agentclientprotocol/codex-acp"), keyEnv: []string{"OPENAI_API_KEY", "CODEX_API_KEY"}, authMethod: "api-key"},
 	"gemini":   {command: "npx -y " + pin("@google/gemini-cli") + " --acp", keyEnv: []string{"GEMINI_API_KEY"}},
 	"opencode": {command: "opencode acp"},
 	"goose":    {command: "goose acp"},
@@ -157,7 +191,7 @@ func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
 	if line == "" {
 		line = p.command
 		if p.binary != "" {
-			if path, err := exec.LookPath(p.binary); err == nil {
+			if path, err := exec.LookPath(p.binary); err == nil && pinned(path, p.version) {
 				line = strings.Replace(line, strings.Fields(line)[0], path, 1)
 				if !strings.HasPrefix(p.command, p.binary) {
 					line = path

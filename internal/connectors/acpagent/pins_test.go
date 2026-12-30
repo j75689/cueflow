@@ -7,6 +7,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/j75689/cueflow/internal/connector"
 )
 
 // pins.txt is the one place the adapter versions are written; these tests fail when a copy drifts from it.
@@ -148,5 +151,54 @@ func TestCheckAgentPinsScript(t *testing.T) {
 				t.Fatalf("want failure with %q, got err=%v\n%s", tc.wantErr, err, out)
 			}
 		})
+	}
+}
+
+// A preset's adapter on PATH is used only when it is the pinned version: another one (a global install of its
+// own) would break the tested pair of runner and adapters, so npx runs the pin instead. A changed binary is asked
+// again.
+func TestPresetBinaryOnlyWhenPinned(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	stub := func(name, prints string, mtime time.Time) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\necho '"+prints+"'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, mtime, mtime); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	command := func(preset string) string {
+		t.Helper()
+		inst, err := New(connector.Config{"preset": preset}, connector.Env{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return inst.(*Runtime).Launch().Command
+	}
+	claude, codex := pinVersion("@agentclientprotocol/claude-agent-acp"), pinVersion("@agentclientprotocol/codex-acp")
+	t0 := time.Now().Add(-time.Hour)
+
+	if got := command("claude-code"); got != "npx" {
+		t.Errorf("no adapter on PATH: %q, want npx", got)
+	}
+	p := stub("claude-agent-acp", claude, t0)
+	if got := command("claude-code"); got != p {
+		t.Errorf("the pinned adapter on PATH: %q, want %q", got, p)
+	}
+	stub("claude-agent-acp", "0.0.1", t0.Add(time.Minute))
+	if got := command("claude-code"); got != "npx" {
+		t.Errorf("another version on PATH: %q, want npx", got)
+	}
+	p = stub("codex-acp", "@agentclientprotocol/codex-acp "+codex, t0)
+	if got := command("codex"); got != p {
+		t.Errorf("codex-acp prints its package too: %q, want %q", got, p)
+	}
+	stub("codex-acp", "@agentclientprotocol/codex-acp "+codex+".1", t0.Add(time.Minute))
+	if got := command("codex"); got != "npx" {
+		t.Errorf("a version that only starts with the pin: %q, want npx", got)
 	}
 }
