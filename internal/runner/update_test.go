@@ -849,7 +849,8 @@ func TestUpdateEndIsReportedOnceTheServerIsBack(t *testing.T) {
 }
 
 // A runner that runs the target after all says nothing: the server marked the update updated from its claims, and
-// a late "failed" would replace that for good. Nor does it pass on a state an agent wrote into update.json.
+// a late "failed" would replace that for good. Nor does it pass on a state an agent wrote into update.json. On any
+// other version the server marks nothing, so the report must end the update.
 func TestUpdateEndIsDropped(t *testing.T) {
 	setConfirmWithin(t, 50*time.Millisecond)
 	unsent := func(state string) *runnerapi.UpdateReport {
@@ -858,11 +859,15 @@ func TestUpdateEndIsDropped(t *testing.T) {
 	for _, c := range []struct {
 		name, version string
 		rec           updateRecord
+		want          []string
 	}{
-		{"updated by hand after a failure", "9.9.9", updateRecord{Unsent: unsent(runnerapi.UpdateFailed)}},
-		{"updated by hand after being stopped midway", "9.9.9", updateRecord{Phase: phaseUpdating}},
-		{"no previous binary to roll back to", "9.9.9", updateRecord{Phase: phaseSwapped}},
-		{"a forged state", "1.0.0", updateRecord{Unsent: unsent(runnerapi.UpdateRestarting)}},
+		{"updated by hand after a failure", "9.9.9", updateRecord{Unsent: unsent(runnerapi.UpdateFailed)}, nil},
+		{"updated by hand after being stopped midway", "9.9.9", updateRecord{Phase: phaseUpdating}, nil},
+		{"a newer version by hand", "10.0.0", updateRecord{Phase: phaseUpdating}, []string{runnerapi.UpdateFailed}},
+		{"a newer version by hand after the swap", "10.0.0", updateRecord{Phase: phaseSwapped}, []string{runnerapi.UpdateFailed}},
+		{"a dev build by hand", "dev", updateRecord{Phase: phaseUpdating}, []string{runnerapi.UpdateFailed}},
+		{"no previous binary to roll back to", "9.9.9", updateRecord{Phase: phaseSwapped}, nil},
+		{"a forged state", "1.0.0", updateRecord{Unsent: unsent(runnerapi.UpdateRestarting)}, nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			srv := &updateServer{}
@@ -881,8 +886,8 @@ func TestUpdateEndIsDropped(t *testing.T) {
 			})
 			b.u.confirm() // an answered claim
 			time.Sleep(100 * time.Millisecond)
-			if got := srv.states(); len(got) != 0 {
-				t.Errorf("reports %v, want none", got)
+			if got := srv.states(); !slices.Equal(got, c.want) {
+				t.Errorf("reports %v, want %v", got, c.want)
 			}
 		})
 	}

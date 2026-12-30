@@ -202,7 +202,7 @@ func (u *updater) flush(tries int) {
 		u.mu.Unlock()
 		return
 	}
-	if runnerapi.CompareVersion(u.r.cfg.Version, rep.Target) != runnerapi.VersionOutdated ||
+	if u.r.cfg.Version == rep.Target || // as the server compares them: any other version, newer too, must report
 		(rep.State != runnerapi.UpdateFailed && rep.State != runnerapi.UpdateRolledBack) {
 		u.rec.Unsent = nil
 		u.save()
