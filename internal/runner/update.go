@@ -69,6 +69,9 @@ var (
 // reportRetry is the wait before a report's first retry; tests shorten it.
 var reportRetry = 2 * time.Second
 
+// reportTries is how often a report is tried before it is given up on, or left to the next answered claim.
+const reportTries = 3
+
 // execve replaces the process, and stdout is where imageUpdateLine goes; tests replace them.
 var (
 	execve           = procenv.Reexec
@@ -188,16 +191,27 @@ func (u *updater) ended(id, target, state, msg string) {
 // flush sends the report ended recorded, if there is one, and keeps it in update.json until the server took it:
 // each start and each answered claim tries again. Without it the server would show the update as running for good,
 // and offer no other: the server being away is a common reason for a rollback. The caller must not hold u.mu.
-func (u *updater) flush() {
+//
+// A runner that runs the target after all (updated by hand, or the previous binary could not be restored) drops
+// the report: the server sees that version in its claims and marks the update updated, which must stand. So does
+// one whose update.json, which agents may edit, names a state that ended never records.
+func (u *updater) flush(tries int) {
 	u.mu.Lock()
 	rep := u.rec.Unsent
 	if rep == nil || u.sending {
 		u.mu.Unlock()
 		return
 	}
+	if runnerapi.CompareVersion(u.r.cfg.Version, rep.Target) != runnerapi.VersionOutdated ||
+		(rep.State != runnerapi.UpdateFailed && rep.State != runnerapi.UpdateRolledBack) {
+		u.rec.Unsent = nil
+		u.save()
+		u.mu.Unlock()
+		return
+	}
 	u.sending = true
 	u.mu.Unlock()
-	sent := u.send(*rep)
+	sent := u.send(*rep, tries)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.sending = false
@@ -209,11 +223,11 @@ func (u *updater) flush() {
 
 // report tells the server how request id is going; it is retried a little, and otherwise only logged.
 func (u *updater) report(id, target, state, msg string) {
-	u.send(runnerapi.UpdateReport{Protocol: runnerapi.ProtocolVersion, RequestID: id, Target: target, State: state, Error: msg})
+	u.send(runnerapi.UpdateReport{Protocol: runnerapi.ProtocolVersion, RequestID: id, Target: target, State: state, Error: msg}, reportTries)
 }
 
-// send sends rep, retrying a little; it reports whether the server took it.
-func (u *updater) send(rep runnerapi.UpdateReport) bool {
+// send sends rep, trying up to tries times; it reports whether the server took it.
+func (u *updater) send(rep runnerapi.UpdateReport, tries int) bool {
 	for attempt := 0; ; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		err := u.r.cfg.post(ctx, "/update", rep, nil, true)
@@ -221,7 +235,7 @@ func (u *updater) send(rep runnerapi.UpdateReport) bool {
 		if err == nil {
 			return true
 		}
-		if attempt == 2 || revoked(err) {
+		if attempt+1 >= tries || revoked(err) {
 			u.r.log.Warn("could not report the update state", "state", rep.State, "err", err)
 			return false
 		}
@@ -236,13 +250,8 @@ func (u *updater) start() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.load()
-	if rep := u.rec.Unsent; rep != nil {
-		if runnerapi.CompareVersion(u.r.cfg.Version, rep.Target) == runnerapi.VersionOutdated {
-			go u.flush()
-		} else { // updated by hand since: the failure is no news
-			u.rec.Unsent = nil
-			u.save()
-		}
+	if u.rec.Unsent != nil {
+		go u.flush(reportTries)
 	}
 	switch u.rec.Phase {
 	case phaseUpdating:
@@ -274,7 +283,7 @@ func (u *updater) start() error {
 		u.ended(rec.RequestID, rec.Target, runnerapi.UpdateRolledBack, rec.Error)
 		u.save()
 		u.r.log.Warn("rolled back an update that did not work", "target", rec.Target, "reason", rec.Error)
-		go u.flush()
+		go u.flush(reportTries)
 	}
 	return nil
 }
@@ -288,7 +297,7 @@ func (u *updater) abandon(reason string) {
 	u.rec.Phase = ""
 	u.ended(rec.RequestID, rec.Target, runnerapi.UpdateFailed, reason)
 	u.markFailed(rec.Target, rec.RequestID)
-	go u.flush()
+	go u.flush(reportTries)
 }
 
 // rollback puts the previous binary back and runs it; it returns only if that failed. The caller holds u.mu.
@@ -298,7 +307,7 @@ func (u *updater) rollback(reason string) error {
 		u.rec.Phase = ""
 		u.ended(u.rec.RequestID, u.rec.Target, runnerapi.UpdateFailed, reason+"; and the previous binary could not be restored: "+err.Error())
 		u.markFailed(u.rec.Target, u.rec.RequestID)
-		go u.flush()
+		go u.flush(reportTries)
 		return fmt.Errorf("restore the previous binary: %w", err)
 	}
 	u.rec.Phase, u.rec.Error = phaseRolledBack, reason
@@ -312,7 +321,7 @@ func (u *updater) confirm() {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.rec.Unsent != nil {
-		go u.flush()
+		go u.flush(1) // the next claim is the retry
 	}
 	if u.rec.Phase != phaseSwapped {
 		return
@@ -385,7 +394,7 @@ func (u *updater) handle(target, id string) {
 		u.ended(id, target, runnerapi.UpdateFailed, err.Error())
 		u.markFailed(target, id)
 		u.mu.Unlock()
-		u.flush()
+		u.flush(reportTries)
 	}
 	u.r.log.Info("updating to the server's version", "target", target)
 	u.mu.Lock()
@@ -418,7 +427,7 @@ func (u *updater) handle(target, id string) {
 // ExitImageUpdate; for a binary it swaps in the new one and runs it. If that fails, the update is reported failed
 // and finish returns nil: this version keeps running and claims again.
 func (u *updater) finish() error {
-	defer u.flush() // once u.mu is free
+	defer u.flush(reportTries) // once u.mu is free
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.exit != nil {

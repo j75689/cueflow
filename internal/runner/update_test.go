@@ -848,22 +848,43 @@ func TestUpdateEndIsReportedOnceTheServerIsBack(t *testing.T) {
 	}
 }
 
-// A runner updated by hand since does not report the old failure over the server's "updated".
-func TestUpdateFailureIsDroppedOnceUpdatedByHand(t *testing.T) {
-	srv := &updateServer{}
-	b := newUpdateBox(t, "9.9.9", updateBinary, srv)
-	raw, _ := json.Marshal(updateRecord{RequestID: "req-1", Target: "9.9.9", Unsent: &runnerapi.UpdateReport{
-		Protocol: runnerapi.ProtocolVersion, RequestID: "req-1", Target: "9.9.9", State: runnerapi.UpdateFailed}})
-	if err := os.WriteFile(b.statePath, raw, 0o600); err != nil {
-		t.Fatal(err)
+// A runner that runs the target after all says nothing: the server marked the update updated from its claims, and
+// a late "failed" would replace that for good. Nor does it pass on a state an agent wrote into update.json.
+func TestUpdateEndIsDropped(t *testing.T) {
+	setConfirmWithin(t, 50*time.Millisecond)
+	unsent := func(state string) *runnerapi.UpdateReport {
+		return &runnerapi.UpdateReport{Protocol: runnerapi.ProtocolVersion, RequestID: "req-1", Target: "9.9.9", State: state}
 	}
-	if err := b.u.start(); err != nil {
-		t.Fatal(err)
-	}
-	b.u.confirm()
-	time.Sleep(50 * time.Millisecond)
-	if got := srv.states(); len(got) != 0 || b.record(t).Unsent != nil {
-		t.Errorf("reports %v, update.json %+v", got, b.record(t))
+	for _, c := range []struct {
+		name, version string
+		rec           updateRecord
+	}{
+		{"updated by hand after a failure", "9.9.9", updateRecord{Unsent: unsent(runnerapi.UpdateFailed)}},
+		{"updated by hand after being stopped midway", "9.9.9", updateRecord{Phase: phaseUpdating}},
+		{"no previous binary to roll back to", "9.9.9", updateRecord{Phase: phaseSwapped}},
+		{"a forged state", "1.0.0", updateRecord{Unsent: unsent(runnerapi.UpdateRestarting)}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := &updateServer{}
+			b := newUpdateBox(t, c.version, updateBinary, srv)
+			c.rec.RequestID, c.rec.Target = "req-1", "9.9.9"
+			raw, _ := json.Marshal(c.rec)
+			if err := os.WriteFile(b.statePath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.u.start(); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "update.json still holds an update", func() bool {
+				rec := b.record(t)
+				return rec.Phase == "" && rec.Unsent == nil
+			})
+			b.u.confirm() // an answered claim
+			time.Sleep(100 * time.Millisecond)
+			if got := srv.states(); len(got) != 0 {
+				t.Errorf("reports %v, want none", got)
+			}
+		})
 	}
 }
 
