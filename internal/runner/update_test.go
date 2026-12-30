@@ -33,6 +33,8 @@ type updateServer struct {
 	claimed  int
 	reports  []runnerapi.UpdateReport
 	failNext bool // answer claims 500 (no confirmation)
+	noReport bool // answer update reports 500
+	refused  int  // reports answered 500
 }
 
 func (s *updateServer) start(t *testing.T) string {
@@ -59,6 +61,11 @@ func (s *updateServer) start(t *testing.T) string {
 			s.jobs = s.jobs[1:]
 			return
 		case strings.HasSuffix(r.URL.Path, "/update"):
+			if s.noReport {
+				s.refused++
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
 			var rep runnerapi.UpdateReport
 			_ = json.NewDecoder(r.Body).Decode(&rep)
 			s.reports = append(s.reports, rep)
@@ -782,6 +789,91 @@ func TestUpdateRolledBackWithoutConfirmation(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	if got := srv.states(); len(got) != 1 {
 		t.Errorf("the rolled back request was tried again: %v", got)
+	}
+}
+
+// How an update ended reaches the server even if the server is away for longer than a report is retried: it is
+// kept until the server took it, and sent again with the claims and by the next process.
+func TestUpdateEndIsReportedOnceTheServerIsBack(t *testing.T) {
+	oldRetry := reportRetry
+	reportRetry = time.Millisecond
+	t.Cleanup(func() { reportRetry = oldRetry })
+	for _, c := range []struct {
+		name, phase, state string
+		restart            bool
+	}{
+		{"rolled back", phaseRolledBack, runnerapi.UpdateRolledBack, false},
+		{"rolled back, restarted", phaseRolledBack, runnerapi.UpdateRolledBack, true},
+		{"failed", phaseUpdating, runnerapi.UpdateFailed, false},
+		{"failed, restarted", phaseUpdating, runnerapi.UpdateFailed, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			srv := &updateServer{noReport: true}
+			b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+			raw, _ := json.Marshal(updateRecord{RequestID: "req-1", Target: "9.9.9", From: "1.0.0", Phase: c.phase, Error: "why"})
+			if err := os.WriteFile(b.statePath, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := b.u.start(); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "the report was not given up on", func() bool {
+				b.u.mu.Lock()
+				defer b.u.mu.Unlock()
+				srv.mu.Lock()
+				defer srv.mu.Unlock()
+				return srv.refused >= 3 && !b.u.sending
+			})
+			srv.mu.Lock()
+			srv.noReport = false
+			srv.mu.Unlock()
+			if c.restart {
+				b.restart()
+				if err := b.u.start(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				b.loop(t)
+			}
+			if rep := srv.wait(t, c.state); rep.RequestID != "req-1" || rep.Target != "9.9.9" || rep.Error == "" {
+				t.Errorf("report %+v", rep)
+			}
+			eventually(t, "the sent report is still in update.json", func() bool { return b.record(t).Unsent == nil })
+			b.u.confirm() // another answered claim
+			time.Sleep(50 * time.Millisecond)
+			if got := srv.states(); len(got) != 1 {
+				t.Errorf("reports %v, want one", got)
+			}
+		})
+	}
+}
+
+// A runner updated by hand since does not report the old failure over the server's "updated".
+func TestUpdateFailureIsDroppedOnceUpdatedByHand(t *testing.T) {
+	srv := &updateServer{}
+	b := newUpdateBox(t, "9.9.9", updateBinary, srv)
+	raw, _ := json.Marshal(updateRecord{RequestID: "req-1", Target: "9.9.9", Unsent: &runnerapi.UpdateReport{
+		Protocol: runnerapi.ProtocolVersion, RequestID: "req-1", Target: "9.9.9", State: runnerapi.UpdateFailed}})
+	if err := os.WriteFile(b.statePath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.u.start(); err != nil {
+		t.Fatal(err)
+	}
+	b.u.confirm()
+	time.Sleep(50 * time.Millisecond)
+	if got := srv.states(); len(got) != 0 || b.record(t).Unsent != nil {
+		t.Errorf("reports %v, update.json %+v", got, b.record(t))
+	}
+}
+
+// eventually waits for ok.
+func eventually(t *testing.T, msg string, ok func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal(msg)
+		}
 	}
 }
 
