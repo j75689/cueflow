@@ -288,7 +288,7 @@ func TestUpdateBinary(t *testing.T) {
 	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}, jobs: []runnerapi.Job{{ID: "job-a"}}}
 	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
 	b.loop(t)
-	<-started
+	<-started // the claim answer (200) that handed out job-a carried the request
 	srv.wait(t, runnerapi.UpdateDraining)
 	select {
 	case err := <-b.loopDone:
@@ -328,6 +328,27 @@ func TestUpdateBinary(t *testing.T) {
 	want := []string{runnerapi.UpdateDownloading, runnerapi.UpdateDraining, runnerapi.UpdateRestarting, runnerapi.UpdateFailed}
 	if got := srv.states(); !slices.Equal(got, want) {
 		t.Errorf("reports %v, want %v", got, want)
+	}
+}
+
+// A request that comes while another is being handled is not acted on: one download at a time into <exe>.new.
+func TestUpdateOneAtATime(t *testing.T) {
+	rel := newRelease(t, "9.9.9")
+	srv := &updateServer{}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	rel.mu.Lock() // the download waits
+	b.u.offer("9.9.9", "req-1")
+	b.u.offer("9.9.9", "req-2")
+	srv.wait(t, runnerapi.UpdateDownloading)
+	rel.mu.Unlock()
+	srv.wait(t, runnerapi.UpdateDraining)
+	time.Sleep(200 * time.Millisecond)
+	srv.mu.Lock()
+	defer srv.mu.Unlock()
+	for _, r := range srv.reports {
+		if r.RequestID != "req-1" {
+			t.Errorf("a second request was acted on: %+v", r)
+		}
 	}
 }
 

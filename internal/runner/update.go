@@ -102,6 +102,7 @@ type updater struct {
 	rec     updateRecord
 	handled map[string]bool // request ids seen by this process
 	timer   *time.Timer     // rolls back an unconfirmed swap
+	busy    bool            // a request is being handled: others wait until it is done
 	swap    *updateRecord   // set when the new binary is ready and the runner drains for it
 	exit    *imageUpdateError
 }
@@ -263,15 +264,21 @@ func (u *updater) confirm() {
 func (u *updater) offer(target, id string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if id == "" || u.handled[id] || u.rec.RequestID == id || u.failed(target, id) || u.swap != nil || u.exit != nil {
+	if id == "" || u.handled[id] || u.rec.RequestID == id || u.failed(target, id) || u.busy || u.swap != nil || u.exit != nil {
 		return
 	}
 	u.handled[id] = true
+	u.busy = true
 	go u.handle(target, id)
 }
 
 // handle carries out request id for target.
 func (u *updater) handle(target, id string) {
+	defer func() {
+		u.mu.Lock()
+		u.busy = false
+		u.mu.Unlock()
+	}()
 	cfg := u.r.cfg
 	refuse := func(why string) {
 		u.r.log.Warn("refusing the update the server asks for", "target", target, "reason", why)
