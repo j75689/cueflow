@@ -249,6 +249,7 @@ export const api = {
     body: Partial<Pick<Runner, "name" | "labels" | "org_ids" | "is_active" | "priority">>,
   ) => request<Runner>("PATCH", `/runners/${id}`, body),
   deleteRunner: (id: string) => request<void>("DELETE", `/runners/${id}`),
+  requestRunnerUpdate: (id: string) => request<Runner>("POST", `/runners/${id}/update`),
   taskRunnerJobs: (id: string) => request<RunnerJob[]>("GET", `/tasks/${id}/runner-jobs`),
 
   listTasks: (
