@@ -57,7 +57,13 @@ claude mcp add --transport http cueflow http://localhost:3000/mcp \
 **Runner** 是你自己的機器，像 CI 的 self-hosted runner 一樣替 agent 執行任務。它只對外連線，在本機用*自己的*憑證執行 agent CLI（Claude Code、Codex⋯），agent 仍然透過 CueFlow 的工具作業，所以草稿照樣進審核、不會自動發布。本機的 CueFlow 或別處的 CueFlow 都能用。
 
 1. 後台 **Runners → Add runner**，複製畫面上的指令。
-2. 在那台機器上（需要 `cueflow` 執行檔與 agent CLI）：
+2. 在那台機器上（需要 `cueflow` 執行檔與 agent CLI）。每個 release 會附上 Linux 與 macOS（amd64、arm64）的執行檔，以及可用來驗證它的簽章；
+   下載與驗證步驟見 [Verifying a release](../../SECURITY.md#verifying-a-release)（英文），驗證後把檔案放進 `PATH`：
+   ```bash
+   sudo install -m 0755 "cueflow-$OS-$ARCH" /usr/local/bin/cueflow
+   cueflow version                                   # cueflow X.Y.Z
+   ```
+   第一個附簽章執行檔的 release 之前的版本沒有這些檔案，請改從原始碼建置（`make build` 會產生 `bin/cueflow`）。接著註冊並執行：
    ```bash
    cueflow runner register --url http://localhost:3000 --token cfreg_... --name mbp
    cueflow runner run

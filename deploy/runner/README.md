@@ -27,6 +27,13 @@ Your own `gh` / Claude / SSH logins on the host stay out of reach.
 5. Under **Connectors** add a **Runner pool** (label `claude-code`) and give the agent that runtime. Stop any other
    runner that is registered for the same pool, or they will share the tasks.
 
+## Without a container
+
+The image already contains the `cueflow` binary. To run a runner directly on a machine instead, download and verify the
+binary of a release ([Verifying a release](../../SECURITY.md#verifying-a-release)) and follow
+[Run agents on your own machine](../../docs/external-agents.md#run-agents-on-your-own-machine-runners). The image itself
+is not covered by that signature.
+
 ## Stopping and updating
 
 `docker compose stop`, `docker compose down` and `docker compose up -d` after a `pull` let the jobs that are running

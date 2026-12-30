@@ -80,6 +80,18 @@ Releases are cut by [release-please](https://github.com/googleapis/release-pleas
    starts `image.yml`, which pushes `X.Y.Z`, `X.Y.Z-agents` and `X.Y.Z-runner`, and moves `latest`, `agents` and
    `runner` to them when the release is the newest one. Nothing else moves those three tags.
 
+The tag also starts `release-binaries.yml`, which builds `cueflow-linux-amd64`, `cueflow-linux-arm64`,
+`cueflow-darwin-amd64` and `cueflow-darwin-arm64` (no Windows build), writes `SHA256SUMS`, signs it with cosign
+keyless (GitHub OIDC; no key to keep) and attaches the three kinds of file to that Release, the bundle
+`SHA256SUMS.sigstore.json` last. It fails if the tag is not `internal/version`'s version. Pull requests that change the
+build, and manual runs, build the binaries as the `dist` artifact and never sign or publish. Rerunning a finished tag run
+does nothing (the Release already has the bundle); rerunning one that failed before the bundle was uploaded completes
+it. To try the build locally, run `make release-binaries` (builds the dashboard first; output in `dist/`, removed by
+`make clean`); `RELEASE_TAG=vX.Y.Z make release-binaries` also checks the tag against the version. How users verify the
+files is in [SECURITY.md](SECURITY.md#verifying-a-release). That identity includes the workflow's file name, so renaming
+`release-binaries.yml` or the asset names breaks every verifier. Keep GitHub's *immutable releases* setting off for
+this repository: the workflow uploads to the Release after release-please has created it.
+
 Pushes to `main` build no images. For a test image, run *Actions → image → Run workflow* on a branch; it is
 tagged with the branch name (`main`, `main-runner`, ...) and `sha-<commit>`. Release tags (`v*`) are immutable.
 

@@ -90,7 +90,15 @@ agent still uses CueFlow's tools, so drafts go to review and nothing is publishe
 CueFlow or one running elsewhere.
 
 1. Dashboard → **Runners → Add runner**; copy the command it shows.
-2. On the machine (it needs the `cueflow` binary and the agent CLI):
+2. On the machine (it needs the `cueflow` binary and the agent CLI). A release publishes the binary for Linux and
+   macOS (amd64 and arm64) with a signature to check it against; see [Verifying a release](../SECURITY.md#verifying-a-release)
+   for the download and the check, then put the file on your `PATH`:
+   ```bash
+   sudo install -m 0755 "cueflow-$OS-$ARCH" /usr/local/bin/cueflow
+   cueflow version                                   # cueflow X.Y.Z
+   ```
+   Releases before the first one with signed binaries have none; build from source instead (`make build` puts it in
+   `bin/cueflow`). Then register and run:
    ```bash
    cueflow runner register --url http://localhost:3000 --token cfreg_... --name mbp
    cueflow runner run
