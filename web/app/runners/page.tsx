@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { useDialog } from "@/components/dialog";
 import { TagInput } from "@/components/inputs";
 import { useServerEvent, useToast } from "@/components/providers";
@@ -37,6 +37,15 @@ export default function RunnersPage() {
   const patch = async (r: Runner, body: Parameters<typeof api.updateRunner>[1]) => {
     try {
       const u = await api.updateRunner(r.id, body);
+      runners.setData((runners.data ?? []).map((x) => (x.id === r.id ? { ...x, ...u } : x)));
+    } catch (e) {
+      toast.error(e);
+    }
+  };
+
+  const requestUpdate = async (r: Runner) => {
+    try {
+      const u = await api.requestRunnerUpdate(r.id);
       runners.setData((runners.data ?? []).map((x) => (x.id === r.id ? { ...x, ...u } : x)));
     } catch (e) {
       toast.error(e);
@@ -141,6 +150,7 @@ export default function RunnersPage() {
                           {r.last_seen_at ? `seen ${fmtRelative(r.last_seen_at)}` : "never seen"}
                         </span>
                       </div>
+                      <UpdateStatus runner={r} onUpdate={() => void requestUpdate(r)} />
                     </div>
                     <TagInput
                       variant="inline"
@@ -222,6 +232,77 @@ function PriorityInput({ runner, onSave }: { runner: Runner; onSave: (n: number)
       title="A higher priority is offered a matching job first"
       aria-label={`Priority of ${runner.name}`}
     />
+  );
+}
+
+// unclaimed reports whether an update request has waited longer than a few claims for the runner to take it:
+// runners from before self-update never do, and a runner with every slot busy does not claim.
+const unclaimed = (r: Runner) =>
+  r.update_state === "pending" && !!r.update_state_at && Date.now() - Date.parse(r.update_state_at) > 2 * 60_000;
+
+// updating reports whether the runner is working on an update request.
+const updating = (r: Runner) =>
+  ["pending", "downloading", "draining", "restarting"].includes(r.update_state) && !unclaimed(r);
+
+const updateSteps: Partial<Record<Runner["update_state"], string>> = {
+  pending: "requested",
+  downloading: "downloading and verifying",
+  draining: "finishing running jobs",
+  restarting: "restarting",
+};
+
+// UpdateStatus says where the runner's latest update request stands, with Update now for an outdated runner that
+// is online and not updating already.
+function UpdateStatus({ runner: r, onUpdate }: { runner: Runner; onUpdate: () => void }) {
+  const v = `v${r.update_target}`;
+  const canUpdate = r.outdated && r.online && !updating(r);
+  let text: ReactNode = null;
+  let tone = "text-fg-4";
+  switch (r.update_state) {
+    case "":
+      break;
+    case "updated":
+      text = `Updated to ${v}`;
+      break;
+    case "image_update_needed":
+      text = (
+        <>
+          Needs the {v} image: pull <code className="font-mono">{r.update_target}-runner</code>
+        </>
+      );
+      tone = "text-amber-700 dark:text-amber-400";
+      break;
+    case "refused":
+    case "failed":
+    case "rolled_back":
+      text = `Update to ${v} ${r.update_state.replace("_", " ")}${r.update_error ? `: ${r.update_error}` : ""}`;
+      tone = "text-red-600 dark:text-red-400";
+      break;
+    default:
+      text = unclaimed(r)
+        ? `Update to ${v} not picked up yet: the runner may predate self-update, or be busy with every slot`
+        : `Updating to ${v}: ${updateSteps[r.update_state]}`;
+  }
+  if (!text && !canUpdate) return null;
+  return (
+    <div className="mt-1 ml-[18px] text-xs break-words">
+      {text && (
+        <span className={tone} title={fmtTime(r.update_state_at)}>
+          {text}
+        </span>
+      )}
+      {text && canUpdate && <Sep />}
+      {canUpdate && (
+        <button
+          type="button"
+          onClick={onUpdate}
+          title={`Ask the runner to update itself to v${r.expected_version}`}
+          className="font-medium text-accent hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-500"
+        >
+          Update now
+        </button>
+      )}
+    </div>
   );
 }
 

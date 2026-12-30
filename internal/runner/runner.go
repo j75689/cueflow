@@ -84,10 +84,21 @@ type Config struct {
 	// second signal cancels them at once; 0 cancels them at once on the first. CUEFLOW_RUNNER_SHUTDOWN_GRACE
 	// overrides it.
 	ShutdownGrace *int `json:"shutdown_grace,omitempty"`
+	// AutoUpdate false refuses every update the server asks for, an admin's Update now included; it cannot make
+	// the runner update (default on). CUEFLOW_RUNNER_AUTO_UPDATE overrides it.
+	AutoUpdate *bool `json:"auto_update,omitempty"`
 
+	// updateMode is how this runner updates (CUEFLOW_RUNNER_UPDATE_MODE: updateBinary, the default, updateImage
+	// or updateImageExit).
+	updateMode string
 	// expected is told the version the server expects, from the answers that carry it.
 	expected func(version string)
+	// offered is told the update the server asks for (target version, request id), from the answers that carry it.
+	offered func(target, id string)
 }
+
+// autoUpdate reports whether the runner carries out the updates the server asks for.
+func (c *Config) autoUpdate() bool { return c.AutoUpdate == nil || *c.AutoUpdate }
 
 // DefaultShutdownGrace is the crew's default runner job timeout: a job started just before the signal can
 // still finish.
@@ -173,6 +184,18 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("CUEFLOW_RUNNER_SHUTDOWN_GRACE=%q: want a number of seconds up to %d (0 cancels jobs at once)", v, maxShutdownGrace)
 		}
 		c.ShutdownGrace = &n
+	}
+	if v := os.Getenv("CUEFLOW_RUNNER_AUTO_UPDATE"); v != "" {
+		auto, err := strconv.ParseBool(v)
+		if err != nil {
+			return nil, fmt.Errorf("CUEFLOW_RUNNER_AUTO_UPDATE=%q: want true or false", v)
+		}
+		c.AutoUpdate = &auto
+	}
+	switch c.updateMode = cmp.Or(os.Getenv("CUEFLOW_RUNNER_UPDATE_MODE"), updateBinary); c.updateMode {
+	case updateBinary, updateImage, updateImageExit:
+	default:
+		return nil, fmt.Errorf("CUEFLOW_RUNNER_UPDATE_MODE=%q: want binary, image or image-exit", c.updateMode)
 	}
 	file := make([]headerlines.Header, 0, len(c.Headers))
 	for name, value := range c.Headers {
@@ -354,6 +377,11 @@ func status(args []string) error {
 	} else {
 		fmt.Println("shutdown: jobs are canceled at once")
 	}
+	if !c.autoUpdate() {
+		fmt.Println("self-update: off (auto_update=false)")
+	} else {
+		fmt.Printf("self-update: %s\n", c.updateMode)
+	}
 	if len(c.Headers) > 0 {
 		fmt.Printf("headers: %s (values hidden)\n", strings.Join(slices.Sorted(maps.Keys(c.Headers)), ", "))
 	}
@@ -392,18 +420,27 @@ func run(args []string, version string) error {
 	c.Version = version
 	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	// Jobs do not end with the signal: they get the shutdown grace to finish, while no new work is claimed.
-	claims, stopClaims := context.WithCancel(context.Background())
-	defer stopClaims()
+	passes := &claimPasses{}
+	defer passes.stopAll()
 	jobs, cancelJobs := context.WithCancel(context.Background())
 	defer cancelJobs()
 	sigs := make(chan os.Signal, 2)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	go func() {
-		drainOnSignal(sigs, c.shutdownGrace(), stopClaims, cancelJobs, logger)
+		drainOnSignal(sigs, c.shutdownGrace(), passes.stopAll, cancelJobs, logger)
 		signal.Stop(sigs) // after the second signal, one more stops the process at once
 	}()
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
+	r := New(c, logger)
+	u := newUpdater(r, *cfgPath, exe, passes.stop)
+	if err := u.start(); err != nil {
+		logger.Error("could not roll back the update; this version keeps running", "err", err)
+	}
 	logger.Info("runner started", "name", c.Name, "server", c.URL, "concurrency", c.Concurrency)
-	return New(c, logger).Loop(claims, jobs)
+	return serve(r, u, passes, jobs)
 }
 
 // drainOnSignal stops claiming on the first signal, then cancels the running jobs when grace has passed or on
@@ -504,6 +541,9 @@ func (c *Config) post(ctx context.Context, path string, in, out any, auth bool) 
 	if v := resp.Header.Get(runnerapi.ExpectedVersionHeader); v != "" && c.expected != nil {
 		c.expected(v) // the server sets it only on answers that accepted the runner
 	}
+	if v := resp.Header.Get(runnerapi.UpdateHeader); v != "" && c.offered != nil {
+		c.offered(v, resp.Header.Get(runnerapi.UpdateIDHeader))
+	}
 	switch {
 	case resp.StatusCode == http.StatusNoContent:
 		return errNoContent
@@ -546,12 +586,18 @@ type Runner struct {
 	mu    sync.Mutex
 	jobs  map[string]bool // ids of the jobs whose processes may still be running (see sweep)
 	warn  sync.Once       // the outdated warning
+	upd   *updater        // carries out the server's update requests; nil leaves them unanswered
 }
 
 // New returns a runner for cfg (used by `cueflow runner run` and tests).
 func New(cfg *Config, log *slog.Logger) *Runner {
 	r := &Runner{cfg: cfg, log: log, jobs: map[string]bool{}}
 	cfg.expected = r.expect
+	cfg.offered = func(target, id string) {
+		if r.upd != nil {
+			r.upd.offer(target, id)
+		}
+	}
 	return r
 }
 
@@ -599,6 +645,9 @@ func (r *Runner) Loop(claims, jobs context.Context) error {
 		}
 		var job runnerapi.Job
 		err := r.cfg.post(claims, "/jobs/claim", claim, &job, true)
+		if r.upd != nil && (err == nil || errors.Is(err, errNoContent)) {
+			r.upd.confirm() // the server answers this version's claims
+		}
 		if err != nil {
 			<-slots
 			if errors.Is(err, errNoContent) {

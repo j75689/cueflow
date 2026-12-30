@@ -342,7 +342,8 @@ a runner's `org_ids` can restrict it (empty = every org).
 ```json
 {"id":"uuid","name":"mbp","labels":["claude-code","mac"],"org_ids":[],"is_active":true,"max_concurrency":1,
  "priority":0,"version":"0.2.0","platform":"darwin/arm64","last_seen_at":"...","created_at":"...","online":true,"running_jobs":0,
- "expected_version":"1.11.0","outdated":true,"version_status":"outdated"}
+ "expected_version":"1.11.0","outdated":true,"version_status":"outdated",
+ "update_state":"","update_target":"","update_request_id":"","update_error":"","update_state_at":null}
 ```
 `online` = polled within the last 90 s. `version` and `max_concurrency` are what the runner reports with every
 claim (its build, and `concurrency` from `runner.json` or `run --concurrency`, clamped to 1–16); they cannot be
@@ -353,6 +354,13 @@ two by semver precedence (a leading `v` and build metadata are ignored): `curren
 server), `newer`, or `unknown` when either is blank or not a semver version. `outdated` is true only for
 `outdated`; the dashboard shows it as a badge. Nothing is stored: after a server upgrade every runner is compared
 with the new version. An outdated runner keeps working; it is only told.
+
+`update_state`, `update_target`, `update_request_id`, `update_error` and `update_state_at` are the latest **Update now**
+request and how it went (empty, and `update_state_at` null, until one is made). `update_state` is `pending` (the server
+has asked; the runner has not answered), then what the runner reports: `downloading`, `draining`, `restarting`,
+`updated`, `rolled_back`, `refused`, `failed`, or `image_update_needed` (a runner in a container image, which is
+updated as a whole). `update_error` says why for `refused`, `failed` and `rolled_back` (at most 500 bytes). What the
+runner does is in [Updating a runner](external-agents.md#updating-a-runner).
 
 `priority` (an integer from -100 to 100, default 0) decides which of several matching runners gets a job. A queued
 job goes to the highest-priority runner that could take it now: active, online, matching the job's labels and org,
@@ -378,11 +386,17 @@ Upgrading: migration `0028_runner_priority` adds `priority` to `runners` and `ru
 for every existing runner, so nothing changes until you set one). The runner binary needs no update: priority is set on
 the server, like labels and `is_active`.
 
+Upgrading to runner self-update: migration `0030_runner_update` (PostgreSQL and SQLite) adds the five `update_*` columns
+to `runners` (empty by default) and runs at startup like the others. Runners built before it ignore the update headers
+and never report a state, so **Update now** works only for runners built from this version onward; update older ones
+by hand once.
+
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | GET | `/runners` | | → `[Runner]` |
 | POST | `/runners/registrations` | `{labels?, org_ids?, priority?, ttl_minutes?}` | → `201 {"token":"cfreg_...","expires_at","url","command"}`. One-time token (default 1 h, max 24 h); the runner it registers gets `priority` (default 0, `400` outside -100..100); `command` is the `cueflow runner register ...` line to run on the machine |
 | PATCH | `/runners/{id}` | `{name?, labels?, org_ids?, is_active?, priority?}` | → `Runner`; `priority` outside -100..100 → `400` |
+| POST | `/runners/{id}/update` | | **Update now.** Asks an outdated runner to update to this server's version (always the server's own; a runner is never moved back) → `202 Runner` with `update_state` `pending`; its next claim answer carries the request. `409 not_outdated` when the runner is current, newer or of unknown version. Admin token or Cloudflare Access only: a runner or agent token gets `401`. A new call replaces the request and is how a failed or rolled-back update is tried again. The runner still verifies the release and may refuse |
 | DELETE | `/runners/{id}` | | Revokes: the token stops working and its running jobs are canceled |
 | GET | `/tasks/{id}/runner-jobs` | | → jobs of the task: `id`, `status` (`queued`, `running`, `canceling`, `done`, `failed`, `canceled`, `expired`), `labels`, `label_match`, `runner_name`, timestamps |
 
@@ -392,11 +406,13 @@ Authenticated by the runner's own token (`Authorization: Bearer cfr_...`), not b
 reverse proxy that guards the admin API must let this path through. A runner speaking another protocol gets
 `426`. Tokens are stored as SHA-256 only. The `201` of `/register` and the `200` and `204` of `/jobs/claim` carry
 `X-CueFlow-Expected-Version: <server version>`; a runner older than that logs
-`msg="this runner is older than the server; update it"` once.
+`msg="this runner is older than the server; update it"` once. While an update is `pending`, those answers also carry
+`X-CueFlow-Update: <server version>` and `X-CueFlow-Update-Id: <request id>`.
 
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/register` | `{token, name, version, platform, labels, concurrency, protocol}` trades a registration token for a runner token (`401` if used/expired). Labels set at registration win; the runner's own are used only when the registration has none |
+| POST | `/update` | `{protocol, request_id, target, state, error?}`: the runner's report on the request it was given (`X-CueFlow-Update-Id`). `state` is any update state above except `pending` (else `400 invalid_state`). A report for a request an admin has since replaced is ignored → `200 {"accepted":true|false}` |
 | POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` `runner_revoked` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
 | POST | `/jobs/{id}/events` | `{events:[{kind: message\|tool_call\|tool_result\|system, content, data}]}` → thread messages; also extends the lease. → `{"cancel":bool}` |
 | POST | `/jobs/{id}/heartbeat` | Extends the 2-minute lease (send every 30 s) → `{"cancel":bool}`; `cancel` means stop the agent |

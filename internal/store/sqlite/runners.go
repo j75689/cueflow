@@ -14,7 +14,8 @@ import (
 	"github.com/j75689/cueflow/internal/store"
 )
 
-const runnerCols = `id, name, labels, org_ids, is_active, max_concurrency, priority, version, platform, last_seen_at, created_at`
+const runnerCols = `id, name, labels, org_ids, is_active, max_concurrency, priority, version, platform, last_seen_at, created_at,
+	update_state, update_target, update_request_id, update_error, update_state_at`
 
 func fixRunner(r *store.Runner) {
 	if r.Labels == nil {
@@ -29,7 +30,7 @@ func fixRunner(r *store.Runner) {
 func scanRunner(row Row) (*store.Runner, error) {
 	r := &store.Runner{}
 	err := row.Scan(&r.ID, &r.Name, &r.Labels, &r.OrgIDs, &r.IsActive, &r.MaxConcurrency, &r.Priority, &r.Version, &r.Platform,
-		&r.LastSeenAt, &r.CreatedAt)
+		&r.LastSeenAt, &r.CreatedAt, &r.UpdateState, &r.UpdateTarget, &r.UpdateRequestID, &r.UpdateError, &r.UpdateStateAt)
 	if err != nil {
 		return nil, NotFound(err)
 	}
@@ -121,7 +122,8 @@ func (s *Store) ListRunners(ctx context.Context) ([]*store.Runner, error) {
 	for rows.Next() {
 		r := &store.Runner{}
 		if err := rows.Scan(&r.ID, &r.Name, &r.Labels, &r.OrgIDs, &r.IsActive, &r.MaxConcurrency, &r.Priority, &r.Version, &r.Platform,
-			&r.LastSeenAt, &r.CreatedAt, &r.RunningJobs); err != nil {
+			&r.LastSeenAt, &r.CreatedAt, &r.UpdateState, &r.UpdateTarget, &r.UpdateRequestID, &r.UpdateError, &r.UpdateStateAt,
+			&r.RunningJobs); err != nil {
 			return nil, err
 		}
 		fixRunner(r)
@@ -166,7 +168,8 @@ func (s *Store) UpdateRunner(ctx context.Context, id uuid.UUID, p store.RunnerPa
 
 // ReportRunner stores the version and concurrency a runner sent with a claim. A blank version or a zero
 // concurrency (a runner from before these fields) keeps what is stored; concurrency is clamped to
-// 1..MaxRunnerConcurrency. It returns the runner as stored and whether anything changed.
+// 1..MaxRunnerConcurrency. A runner that now runs the version an update request was for is marked updated, whatever
+// it reported on the way. It returns the runner as stored and whether anything changed.
 func (s *Store) ReportRunner(ctx context.Context, r *store.Runner, version string, concurrency int) (*store.Runner, bool, error) {
 	if len(version) > 32 { // the column's width; a claim must not fail over it
 		version = version[:32]
@@ -175,7 +178,10 @@ func (s *Store) ReportRunner(ctx context.Context, r *store.Runner, version strin
 		concurrency = max(1, min(concurrency, store.MaxRunnerConcurrency))
 	}
 	out, err := scanRunner(s.w.QueryRow(ctx, `UPDATE runners
-		SET version = COALESCE(NULLIF($2, ''), version), max_concurrency = COALESCE(NULLIF($3, 0), max_concurrency)
+		SET version = COALESCE(NULLIF($2, ''), version), max_concurrency = COALESCE(NULLIF($3, 0), max_concurrency),
+			update_state = CASE WHEN update_target <> '' AND update_state <> 'updated' AND COALESCE(NULLIF($2, ''), version) = update_target THEN 'updated' ELSE update_state END,
+			update_error = CASE WHEN update_target <> '' AND update_state <> 'updated' AND COALESCE(NULLIF($2, ''), version) = update_target THEN '' ELSE update_error END,
+			update_state_at = CASE WHEN update_target <> '' AND update_state <> 'updated' AND COALESCE(NULLIF($2, ''), version) = update_target THEN $now ELSE update_state_at END
 		WHERE id=$1 AND (version <> COALESCE(NULLIF($2, ''), version) OR max_concurrency <> COALESCE(NULLIF($3, 0), max_concurrency))
 		RETURNING `+runnerCols, r.ID, version, concurrency))
 	if errors.Is(err, domain.ErrNotFound) {
@@ -185,6 +191,21 @@ func (s *Store) ReportRunner(ctx context.Context, r *store.Runner, version strin
 		return nil, false, err
 	}
 	return out, true, nil
+}
+
+// RequestRunnerUpdate asks the runner to update itself to target: its next claim answer says so. A new request id
+// makes the runner try again even after a request that failed.
+func (s *Store) RequestRunnerUpdate(ctx context.Context, id uuid.UUID, target string) (*store.Runner, error) {
+	return scanRunner(s.w.QueryRow(ctx, `UPDATE runners SET update_state='pending', update_target=$2, update_request_id=$3,
+		update_error='', update_state_at=$now WHERE id=$1 RETURNING `+runnerCols, id, target, uuid.NewString()))
+}
+
+// ReportRunnerUpdate records what the runner says about update request requestID. A report for an older request
+// than the runner's latest changes nothing; it reports whether anything changed.
+func (s *Store) ReportRunnerUpdate(ctx context.Context, id uuid.UUID, requestID, state, errMsg string) (bool, error) {
+	tag, err := s.w.Exec(ctx, `UPDATE runners SET update_state=$3, update_error=$4, update_state_at=$now
+		WHERE id=$1 AND update_request_id=$2 AND $2 <> ''`, id, requestID, state, errMsg)
+	return tag.RowsAffected() == 1, err
 }
 
 // DeleteRunner revokes a runner at once: its token stops working and its running jobs are canceled.

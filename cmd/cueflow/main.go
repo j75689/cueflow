@@ -91,6 +91,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "usage: cueflow [serve|migrate|genkey|healthcheck|rotate-key|media|copy-db|runner|mcp-bridge|version]\n")
 		os.Exit(2)
 	}
+	if code := runner.ExitCode(err); code != 0 {
+		os.Exit(code) // the runner said why already
+	}
 	if err != nil {
 		slog.Error("fatal", "err", err)
 		os.Exit(1)

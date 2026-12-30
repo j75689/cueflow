@@ -28,3 +28,18 @@ func TestCompareVersion(t *testing.T) {
 		}
 	}
 }
+
+// pending is the server's to set: a runner reporting it would ask itself to update again.
+func TestReportableUpdateState(t *testing.T) {
+	for _, s := range []string{UpdateDownloading, UpdateDraining, UpdateRestarting, UpdateUpdated, UpdateRolledBack,
+		UpdateRefused, UpdateFailed, UpdateImageUpdateNeeded} {
+		if !ReportableUpdateState(s) {
+			t.Errorf("%q should be reportable", s)
+		}
+	}
+	for _, s := range []string{UpdatePending, "", "done", "Updated"} {
+		if ReportableUpdateState(s) {
+			t.Errorf("%q must not be reportable", s)
+		}
+	}
+}

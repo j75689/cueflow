@@ -118,6 +118,38 @@ the dashboard stops it at once. Behind Cloudflare Access, register with the serv
 (`register --header 'CF-Access-Client-Id: ...'`); they are sent on every request and never given to the agent.
 Details and an example: [api.md](api.md#runners).
 
+### Updating a runner
+
+The Runners page flags a runner older than the server. **Update now** (dashboard only: runner and agent tokens cannot
+ask for it) asks it to move to the server's version, and the page shows how that goes. The server only names its
+version. The runner downloads that release's `cueflow-<os>-<arch>` from GitHub and checks the signature of its
+`SHA256SUMS` (the release workflow on that tag, through Sigstore's public trust root, cached next to `runner.json`)
+and the file's checksum. It runs `<new binary> version`, lets its running jobs finish, puts the new binary in place
+of the old one (keeping it as `cueflow.prev`) and restarts with the same arguments. If the new version gets no claim
+answered within two minutes, or keeps dying (its third start), the runner puts `cueflow.prev` back and reports
+*rolled back*. A failed or rolled-back update is not tried again until you click Update now again. The ACP adapters
+move with it: the presets run the versions pinned in the new binary (`npx -y <pin>`), and an adapter installed on the
+machine is used only if it is that version.
+
+- The runner replaces its own file, so its directory must be writable by the user it runs as. A binary installed
+  with `sudo install` to a root-owned `/usr/local/bin` is never updated: the runner reports *refused
+  (not_writable)*, and you update it by hand. Install it into a directory of the runner user's to allow updates.
+- `"auto_update": false` in `runner.json` (or `CUEFLOW_RUNNER_AUTO_UPDATE=false`) refuses every update, Update now
+  included. It can only refuse: nothing on the machine can make the runner update.
+- With `allow_shell` the agents run as the runner's user, so they can write where it can, including its binary. The
+  runner only ever installs a release whose signature checks out, but give such a runner a machine or container of
+  its own.
+- `CUEFLOW_RUNNER_UPDATE_MODE` picks how the runner updates: `binary` (the default) replaces its own file; `image`
+  only reports *image update needed* and keeps working; `image-exit` also finishes its jobs and exits with code 75.
+  Anything else stops the runner at start. Both image modes are for containers (below).
+- If the download, the signature, the checksum or the swap fails, the runner reports *failed* with the reason and keeps
+  running the old binary. Its progress is kept in `update.json` next to `runner.json`; a request that failed is never
+  retried by itself. Agents with `allow_shell` can edit that file to suppress an update, but nothing in it can make
+  the runner install an unverified binary.
+- **Update now** needs the admin token or Cloudflare Access. On an install with neither, `/api/v1` is open to anyone who
+  can reach it, as for every other admin endpoint. The server itself is never updated this way; you deploy it.
+- In a container the image is updated as a whole instead: [deploy/runner](../deploy/runner/README.md#updating-to-the-servers-version).
+
 To keep the agent away from your own logins, run the runner in a container with its own Claude token, a GitHub token
 of its own and a clean work directory: [deploy/runner](../deploy/runner/README.md). To add tools or another agent CLI
 to that container, see [runner-image.md](runner-image.md).

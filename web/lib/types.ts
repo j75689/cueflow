@@ -740,7 +740,27 @@ export interface Runner {
   outdated: boolean;
   /** "unknown" when either version is blank or not semver. */
   version_status: "current" | "outdated" | "newer" | "unknown";
+  /** Where the latest update request stands; "" when there is none. */
+  update_state: RunnerUpdateState;
+  /** The version the latest update request is for. */
+  update_target: string;
+  update_request_id: string;
+  /** Why the update was refused, failed or rolled back. */
+  update_error: string;
+  update_state_at: string | null;
 }
+
+export type RunnerUpdateState =
+  | ""
+  | "pending"
+  | "downloading"
+  | "draining"
+  | "restarting"
+  | "updated"
+  | "rolled_back"
+  | "refused"
+  | "failed"
+  | "image_update_needed";
 
 export interface RunnerRegistration {
   token: string;

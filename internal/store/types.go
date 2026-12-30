@@ -359,6 +359,13 @@ type Runner struct {
 	Platform       string      `json:"platform"`
 	LastSeenAt     *time.Time  `json:"last_seen_at"`
 	CreatedAt      time.Time   `json:"created_at"`
+	// UpdateState is where the latest update request stands ('' = none; runnerapi.Update* otherwise), for the
+	// version UpdateTarget; UpdateError says why it was refused, failed or rolled back.
+	UpdateState     string     `json:"update_state"`
+	UpdateTarget    string     `json:"update_target"`
+	UpdateRequestID string     `json:"update_request_id"`
+	UpdateError     string     `json:"update_error"`
+	UpdateStateAt   *time.Time `json:"update_state_at"`
 	// Online and RunningJobs are filled by ListRunners.
 	Online      bool `json:"online"`
 	RunningJobs int  `json:"running_jobs"`
