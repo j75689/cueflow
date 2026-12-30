@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.12.0](https://github.com/j75689/cueflow/compare/v1.11.0...v1.12.0) (2026-12-30)
+
+
+### Features
+
+* **acpagent:** bump ACP adapters and pin them in one file ([#192](https://github.com/j75689/cueflow/issues/192)) ([815a047](https://github.com/j75689/cueflow/commit/815a0472ac468e7b0e122f0a9689e2a16f3d1924))
+* **release:** attach signed binaries and SHA256SUMS to each release ([#202](https://github.com/j75689/cueflow/issues/202)) ([a0c890f](https://github.com/j75689/cueflow/commit/a0c890fe97a6efbd329aba3ea1eac52d51f47b0c))
+* **runner:** flag outdated runners and finish running jobs on SIGTERM ([#193](https://github.com/j75689/cueflow/issues/193)) ([26556fe](https://github.com/j75689/cueflow/commit/26556fee737c94f16850f26b7da18d00f3ad36e5))
+* **runner:** self-update to the server's version with signed binaries and rollback ([#204](https://github.com/j75689/cueflow/issues/204)) ([4f52ff2](https://github.com/j75689/cueflow/commit/4f52ff2bb1b7e7dd833750b38de9df6b33c266e6))
+
+
+### Bug Fixes
+
+* **acpdrive:** identify cueflow's tools by what the agent reports ([#199](https://github.com/j75689/cueflow/issues/199)) ([0e1b9ea](https://github.com/j75689/cueflow/commit/0e1b9ea20ed3ad5824af8f365cbc79e835e38f5d))
+* **crew:** record the usage of runner tasks that a tool ended ([#201](https://github.com/j75689/cueflow/issues/201)) ([0010ca9](https://github.com/j75689/cueflow/commit/0010ca9dee24d8e82ebca590c9a55832fbd1ea7c))
+
 ## [1.11.0](https://github.com/j75689/cueflow/compare/v1.10.2...v1.11.0) (2026-12-21)
 
 
