@@ -314,6 +314,36 @@ func TestEffortNotOfferedFailsWithoutRetry(t *testing.T) {
 	})
 }
 
+// On runner_pool, the runner that ran the job judges what its agent offers: when its own Efforts pin
+// isn't offered, the task waits for a human even though another runner in the pool could run it.
+func TestEffortNotOfferedOnOneRunnerOfAPool(t *testing.T) {
+	e := setup(t)
+	agent, cfg := runnerAgent(t, e)
+	cfg.Env = map[string]string{"CUEFLOW_FAKE_ACP": "1"}
+	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high", "auto_recover": 3}, nil)
+	serve := func(cfg runner.Config) context.CancelFunc {
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { _ = runner.New(&cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx) }()
+		return cancel
+	}
+
+	pinned := *cfg
+	pinned.Efforts = map[string]string{"custom": "max"}
+	stop := serve(pinned)
+	task := newTask(t, e, "Pinned", &agent)
+	e.crew.RunPending(context.Background(), 1)
+	stop()
+	defer serve(*cfg)()
+	runAll(e)
+
+	if got := outcomes(t, e, task); got != "error" || status(t, e, task) != store.TaskWaitingHuman {
+		t.Fatalf("runs %s, status %s", got, status(t, e, task))
+	}
+	if r, _ := onlyRun(t, e, task); !strings.Contains(r.Error, `effort "max" is not offered by this agent for this model`) {
+		t.Fatalf("error %q", r.Error)
+	}
+}
+
 // onlyRun is the task's only run and the payload of its runner job (decoded: PostgreSQL keeps it as
 // jsonb, which doesn't keep the JSON's spacing).
 func onlyRun(t *testing.T, e *env, task store.Task) (*store.AgentRun, map[string]any) {
