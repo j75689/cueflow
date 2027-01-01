@@ -87,6 +87,7 @@ func newVertexGemini(cfg connector.Config, env connector.Env) (connector.Instanc
 	}
 	c := &Client{
 		provider:    "gemini_vertex",
+		api:         "chat",
 		baseURL:     base,
 		model:       model,
 		temperature: cfg.String("temperature"),

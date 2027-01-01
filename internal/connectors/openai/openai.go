@@ -1,5 +1,7 @@
 // Package openai is the LLM connector for OpenAI and every OpenAI-compatible Chat Completions
-// endpoint: OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI, LM Studio...
+// endpoint: OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI, LM Studio... OpenAI and
+// Azure's v1 endpoint are called through the Responses API instead, unless the connector asks for
+// Chat Completions.
 package openai
 
 import (
@@ -50,6 +52,7 @@ func init() {
 			{Key: "api_key", Label: "API key", Type: connector.FieldPassword, Secret: true, Help: "Not needed for most local servers"},
 			{Key: "api_version", Label: "Azure API version", Type: connector.FieldString,
 				Help: "Azure only, for the legacy deployments endpoint (e.g. 2024-10-21). Leave blank for the v1 endpoint"},
+			apiField,
 			{Key: "headers", Label: "Extra headers", Type: connector.FieldKV,
 				Help: "Sent with every request, e.g. a gateway key. OpenRouter defaults HTTP-Referer and X-Title to CueFlow"},
 			{Key: "max_tokens", Label: "Max output tokens", Type: connector.FieldNumber, Default: 8000},
@@ -67,10 +70,15 @@ func init() {
 	}, New)
 }
 
-// effortField is sent as reasoning_effort, only when set (some models and local servers refuse the
-// key); an agent's effort takes its place.
+// apiField picks Chat Completions or the Responses API; blank is auto.
+var apiField = connector.Field{Key: "api", Label: "API", Type: connector.FieldSelect,
+	Options: []string{"auto", "chat", "responses"}, Default: "auto",
+	Help: "auto: Responses for OpenAI and Azure's v1 endpoint, Chat Completions for the rest. Pick chat if your server has no /responses"}
+
+// effortField is sent as reasoning_effort (reasoning.effort on the Responses API), only when set (some
+// models and local servers refuse the key); an agent's effort takes its place.
 var effortField = connector.Field{Key: "effort", Label: "Effort", Type: connector.FieldString,
-	Help: "Sent as reasoning_effort, e.g. low, medium or high (the levels depend on the model). Blank: not sent, so the model's default applies. Leave it blank for GPT-5.6, which refuses an effort together with an agent's tools"}
+	Help: "Sent as reasoning_effort (Chat Completions) or reasoning.effort (Responses), e.g. low, medium or high (the levels depend on the model). Blank: not sent, so the model's default applies"}
 
 // contextWindowField is the model's input limit, for showing how full a run's context is. It
 // depends on the model (and, for local servers, on how they were started), not the provider, so
@@ -98,6 +106,8 @@ type Client struct {
 	// itself, so later calls don't ask again.
 	noStreamOptions, noStream atomic.Bool
 	warnedNoUsage             atomic.Bool
+	// api is the API this connector calls: "chat" (Chat Completions) or "responses".
+	api string
 }
 
 func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
@@ -138,6 +148,20 @@ func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
 	if c.model == "" {
 		return nil, fmt.Errorf("openai: model is required for provider %q", cfg.String("provider"))
 	}
+	switch api := cfg.String("api"); api {
+	case "", "auto":
+		c.api = "chat"
+		if provider == "openai" || provider == "azure" && c.apiVersion == "" {
+			c.api = "responses"
+		}
+	case "chat", "responses":
+		c.api = api
+	default:
+		return nil, fmt.Errorf("openai: unknown API %q (auto, chat or responses)", api)
+	}
+	if c.api == "responses" && provider == "azure" && c.apiVersion != "" {
+		return nil, fmt.Errorf("openai: the Responses API needs Azure's v1 endpoint: clear the API version")
+	}
 	return c, nil
 }
 
@@ -146,13 +170,19 @@ func (c *Client) Model() string { return c.model }
 // Effort is the connector's effort, for a request without one ("" = reasoning_effort isn't sent).
 func (c *Client) Effort() string { return c.effort }
 
+// Test sends a tool, as a run does: some models refuse tools together with an effort.
 func (c *Client) Test(ctx context.Context) (*connector.TestResult, error) {
 	resp, err := c.Chat(ctx, llm.Request{
-		Messages:  []llm.Message{{Role: llm.RoleUser, Content: "Reply with the single word: pong"}},
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "Reply with the single word: pong"}},
+		Tools: []llm.Tool{{Name: "pong", Description: "Call this to answer the connection test",
+			Schema: map[string]any{"type": "object", "properties": map[string]any{}}}},
 		MaxTokens: 512,
 	})
 	if err != nil {
 		return &connector.TestResult{OK: false, Message: err.Error()}, nil
+	}
+	if len(resp.Message.ToolCalls) > 0 {
+		return &connector.TestResult{OK: true, Message: c.model + " called the test tool"}, nil
 	}
 	return &connector.TestResult{OK: true, Message: fmt.Sprintf("%s replied: %.60s", c.model, strings.TrimSpace(resp.Message.Content))}, nil
 }
@@ -180,6 +210,13 @@ type wireMessage struct {
 func (c *Client) ContextWindow(context.Context) int64 { return max(c.contextWindow, 0) }
 
 func (c *Client) Chat(ctx context.Context, req llm.Request) (*llm.Response, error) {
+	if c.api == "responses" {
+		return c.responses(ctx, req)
+	}
+	return c.chatCompletions(ctx, req)
+}
+
+func (c *Client) chatCompletions(ctx context.Context, req llm.Request) (*llm.Response, error) {
 	msgs := make([]wireMessage, 0, len(req.Messages)+1)
 	if req.System != "" {
 		s := req.System
@@ -250,7 +287,7 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (*llm.Response, erro
 			}
 		}
 		var err error
-		if hresp, err = c.post(callCtx, body); err != nil {
+		if hresp, err = c.post(callCtx, c.endpoint("/chat/completions"), body); err != nil {
 			return nil, err
 		}
 		if hresp.StatusCode != http.StatusOK {
@@ -310,13 +347,13 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (*llm.Response, erro
 			CacheReadTokens: out.usage.PromptTokensDetails.CachedTokens}}, nil
 }
 
-// post sends one chat completions request.
-func (c *Client) post(ctx context.Context, body map[string]any) (*http.Response, error) {
+// post sends one request to target.
+func (c *Client) post(ctx context.Context, target string, body map[string]any) (*http.Response, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint(), bytes.NewReader(raw))
+	hreq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
 	if err != nil {
 		return nil, err
 	}
@@ -513,14 +550,15 @@ func readStream(body io.Reader) (completion, error) {
 	return out, nil
 }
 
-// endpoint returns the Chat Completions URL. Azure's legacy API addresses a deployment by path
-// with an api-version query; every other provider (and Azure's v1 API) uses {base}/chat/completions.
-func (c *Client) endpoint() string {
+// endpoint returns the URL of an API path such as /chat/completions. Azure's legacy API addresses a
+// deployment by path with an api-version query; every other provider (and Azure's v1 API) uses
+// {base}{path}.
+func (c *Client) endpoint(path string) string {
 	if c.provider == "azure" && c.apiVersion != "" {
-		return fmt.Sprintf("%s/deployments/%s/chat/completions?api-version=%s",
-			c.baseURL, url.PathEscape(c.model), url.QueryEscape(c.apiVersion))
+		return fmt.Sprintf("%s/deployments/%s%s?api-version=%s",
+			c.baseURL, url.PathEscape(c.model), path, url.QueryEscape(c.apiVersion))
 	}
-	return c.baseURL + "/chat/completions"
+	return c.baseURL + path
 }
 
 func firstNonEmpty(v ...string) string {

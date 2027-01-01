@@ -131,6 +131,10 @@ func recorder(t *testing.T) (*httptest.Server, *seen) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got.path, got.query, got.header = r.URL.Path, r.URL.RawQuery, r.Header.Clone()
 		_ = json.NewDecoder(r.Body).Decode(&got.body)
+		if strings.HasSuffix(r.URL.Path, "/responses") {
+			_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"pong"}]}]}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"pong"}}]}`))
 	}))
 	t.Cleanup(srv.Close)
@@ -176,9 +180,18 @@ func TestCustomHeadersOverride(t *testing.T) {
 	}
 }
 
+// Azure's v1 endpoint uses the Responses API unless the connector asks for Chat Completions; both
+// send the key as api-key and the deployment as the model.
 func TestAzureV1(t *testing.T) {
 	srv, got := recorder(t)
 	ping(t, connector.Config{"provider": "azure", "base_url": srv.URL + "/openai/v1", "api_key": "az-key", "model": "my-gpt"})
+	if got.path != "/openai/v1/responses" || got.header.Get("Api-Key") != "az-key" || got.header.Get("Authorization") != "" {
+		t.Fatalf("request: %s %v", got.path, got.header)
+	}
+	if got.body["max_output_tokens"] == nil || got.body["model"] != "my-gpt" {
+		t.Fatalf("body: %v", got.body)
+	}
+	ping(t, connector.Config{"provider": "azure", "base_url": srv.URL + "/openai/v1", "api_key": "az-key", "model": "my-gpt", "api": "chat"})
 	if got.path != "/openai/v1/chat/completions" || got.header.Get("Api-Key") != "az-key" || got.header.Get("Authorization") != "" {
 		t.Fatalf("request: %s %v", got.path, got.header)
 	}
