@@ -149,6 +149,10 @@ is used only if it is that version.
   reason and keeps running the old binary. Its progress is kept in `update.json` next to `runner.json`; a request
   that failed is never retried by itself. Agents with `allow_shell` can edit that file to suppress an update, but
   nothing in it can make the runner install an unverified binary.
+- Upgrading: the check is made by the runner that is updating, and the count of starts by the new version. A runner
+  without them (older than the release that added `-check`) updates to any version as before, with neither. A new
+  version that does not know `-check` is updated to anyway, with a warning in the runner's log (`the new version
+  cannot check this runner's config before the swap; updating without`).
 - Not covered: a new version that passes the check before the swap but then fails at start before `runner run` has
   parsed its flags, for example a crash in Go package initialisation that happens only under the service manager, is
   restarted by it without being rolled back. Put `cueflow.prev` back in place of the binary by hand, then click
