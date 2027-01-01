@@ -268,6 +268,52 @@ func TestEffortOnACPAgent(t *testing.T) {
 	}
 }
 
+// An effort the external agent doesn't offer fails the same way on every run, so it is not
+// auto-recovered, on acp_agent as on runner_pool: one failed run, and the task waits for a human with
+// the error in its thread.
+func TestEffortNotOfferedFailsWithoutRetry(t *testing.T) {
+	const want = `effort "high" was set but the agent confirmed "low"`
+	check := func(t *testing.T, e *env, task store.Task) {
+		t.Helper()
+		if got := outcomes(t, e, task); got != "error" || status(t, e, task) != store.TaskWaitingHuman {
+			t.Fatalf("runs %s, status %s", got, status(t, e, task))
+		}
+		if thread := taskMessages(t, e, task.ID.String()); !strings.Contains(thread, want) || strings.Contains(thread, "Auto-recover") {
+			t.Fatalf("thread:\n%s", thread)
+		}
+	}
+	t.Run("acp_agent", func(t *testing.T) {
+		e := setup(t)
+		e.crew.MCPBaseURL = e.api.URL
+		var rt store.Connector
+		if code := e.do("POST", "/connectors", map[string]any{"name": "Clamping agent", "type": "acp_agent", "config": map[string]any{
+			"preset": "custom", "command": os.Args[0], "env": map[string]any{"CUEFLOW_FAKE_ACP": "1", "CUEFLOW_FAKE_ACP_EFFORT": "low"}, "timeout_minutes": 1,
+		}}, &rt); code != 201 {
+			t.Fatalf("create runtime connector: %d", code)
+		}
+		var agent store.Agent
+		if code := e.do("POST", "/agents", map[string]any{"name": "Remote", "capabilities": []string{}, "runtime_connector_id": rt.ID,
+			"effort": "high", "auto_recover": 3}, &agent); code != 201 {
+			t.Fatalf("create agent: %d", code)
+		}
+		task := newTask(t, e, "Clamped", &agent)
+		runAll(e)
+		check(t, e, task)
+	})
+	t.Run("runner_pool", func(t *testing.T) {
+		e := setup(t)
+		agent, cfg := runnerAgent(t, e)
+		cfg.Env = map[string]string{"CUEFLOW_FAKE_ACP": "1", "CUEFLOW_FAKE_ACP_EFFORT": "low"}
+		e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high", "auto_recover": 3}, nil)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { _ = runner.New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx) }()
+		task := newTask(t, e, "Clamped", &agent)
+		runAll(e)
+		check(t, e, task)
+	})
+}
+
 // onlyRun is the task's only run and the payload of its runner job (decoded: PostgreSQL keeps it as
 // jsonb, which doesn't keep the JSON's spacing).
 func onlyRun(t *testing.T, e *env, task store.Task) (*store.AgentRun, map[string]any) {
@@ -338,31 +384,12 @@ func TestEffortOnAnOldRunner(t *testing.T) {
 	defer cancel()
 	agent, cfg := runnerAgent(t, e) // this test plays the old runner itself
 	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high"}, nil)
-	post := func(path string, in, out any) {
-		t.Helper()
-		raw, _ := json.Marshal(in)
-		req, _ := http.NewRequest(http.MethodPost, cfg.URL+runnerapi.BasePath+path, bytes.NewReader(raw))
-		req.Header.Set("Authorization", "Bearer "+cfg.Token)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode == http.StatusOK && out != nil {
-			_ = json.NewDecoder(resp.Body).Decode(out)
-		}
-	}
+	post := runnerPost(t, cfg)
 	task := newTask(t, e, "Old runner", &agent)
 	done := make(chan struct{})
 	go func() { e.crew.RunPending(ctx, 1); close(done) }()
 
-	var job runnerapi.Job
-	wait := 0
-	for deadline := time.Now().Add(10 * time.Second); job.ID == "" && time.Now().Before(deadline); {
-		post("/jobs/claim", runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &wait}, &job)
-		time.Sleep(100 * time.Millisecond)
-	}
+	job := claimJob(t, post)
 	if job.Effort != "high" {
 		t.Fatalf("job effort %q (id %q)", job.Effort, job.ID)
 	}
@@ -384,5 +411,64 @@ func TestEffortOnAnOldRunner(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("no note in the thread")
+	}
+}
+
+// runnerPost posts to the runner API as the runner cfg, decoding a 200 answer into out.
+func runnerPost(t *testing.T, cfg *runner.Config) func(path string, in, out any) {
+	return func(path string, in, out any) {
+		t.Helper()
+		raw, _ := json.Marshal(in)
+		req, _ := http.NewRequest(http.MethodPost, cfg.URL+runnerapi.BasePath+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && out != nil {
+			_ = json.NewDecoder(resp.Body).Decode(out)
+		}
+	}
+}
+
+// claimJob claims the next job through post, waiting up to 10s for one.
+func claimJob(t *testing.T, post func(path string, in, out any)) runnerapi.Job {
+	t.Helper()
+	var job runnerapi.Job
+	wait := 0
+	for deadline := time.Now().Add(10 * time.Second); job.ID == "" && time.Now().Before(deadline); {
+		post("/jobs/claim", runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &wait}, &job)
+		time.Sleep(100 * time.Millisecond)
+	}
+	return job
+}
+
+// A runner from before the permanent field reports only the error's text, so an effort it couldn't
+// set is auto-recovered as it was before.
+func TestEffortNotOfferedOnAnOldRunnerIsRetried(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent, cfg := runnerAgent(t, e) // this test plays the old runner itself
+	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high", "auto_recover": 1}, nil)
+	post := runnerPost(t, cfg)
+	task := newTask(t, e, "Old runner", &agent)
+	done := make(chan struct{})
+	go func() { e.crew.RunPending(ctx, 1); close(done) }()
+
+	job := claimJob(t, post)
+	if job.ID == "" {
+		t.Fatal("no job")
+	}
+	post("/jobs/"+job.ID+"/complete", map[string]any{"error": `select effort: effort "high" was set but the agent confirmed "low"`}, nil)
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run didn't finish")
+	}
+	if r, _ := onlyRun(t, e, task); r.Outcome != "retry" || status(t, e, task) != store.TaskTodo {
+		t.Fatalf("run outcome %s, task %s (%s)", r.Outcome, status(t, e, task), r.Error)
 	}
 }

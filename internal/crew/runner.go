@@ -175,7 +175,7 @@ func runnerResult(job *store.RunnerJob) acpdrive.Result {
 	}
 	res := acpdrive.Result{
 		AgentName: cr.AgentName, StopReason: acp.StopReason(cr.StopReason), FinalText: cr.FinalText, Refused: cr.Refused,
-		ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled, Effort: cr.Effort,
+		ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled, Effort: cr.Effort, Permanent: cr.Permanent,
 		Usage: &acp.Usage{InputTokens: cr.InputTokens, OutputTokens: cr.OutputTokens},
 	}
 	if cr.Error != "" {

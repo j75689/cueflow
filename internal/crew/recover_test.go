@@ -25,13 +25,14 @@ func TestDefaultRecoverBackoff(t *testing.T) {
 }
 
 // Only failures that may pass on their own are retried: an opaque runner or ACP error is, an external
-// agent that ran out of time or refused is not.
+// agent that ran out of time or refused is not, nor is a model or effort the agent doesn't offer.
 func TestACPOutcomeRetry(t *testing.T) {
 	for _, tc := range []struct {
 		res   acpdrive.Result
 		retry bool
 	}{
 		{acpdrive.Result{Err: errors.New("agent process exited")}, true},
+		{acpdrive.Result{Err: errors.New(`select effort: effort "max" is not offered by this agent for this model; available: low, high`), Permanent: true}, false},
 		{acpdrive.Result{TimedOut: true}, false},
 		{acpdrive.Result{StopReason: "refusal"}, false},
 	} {
