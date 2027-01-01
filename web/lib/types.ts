@@ -103,6 +103,7 @@ export interface TeamAgent {
   max_turns?: number;
   auto_handoff?: boolean;
   auto_recover?: number;
+  effort?: string;
 }
 
 /** A team template: a JSON file imported into an org (Agents → Import team) or exported from one. */
@@ -400,6 +401,8 @@ export interface Agent {
   auto_handoff: boolean;
   /** Failed runs in a row (transient failures) that start again on their own after a backoff; 0 = off, max 10. */
   auto_recover: number;
+  /** Thinking effort (low, medium, high, xhigh, max, or a provider's own level); "" = the connector's setting, else the provider's or CLI's default. */
+  effort: string;
   is_active: boolean;
   stats?: { open_tasks: number; running: number } | null;
   created_at: string;
@@ -584,6 +587,8 @@ export interface AgentRun {
   /** LLM connector (built-in) or runtime connector (ACP) used by this run. */
   connector_id?: string | null;
   model?: string;
+  /** The effort the run used; "" = none set, or not confirmed by the runner. */
+  effort?: string;
   runtime?: "builtin" | "acp";
 }
 

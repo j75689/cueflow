@@ -248,6 +248,14 @@ function TaskView() {
                             {r.model}
                           </span>
                         )}
+                        {r.effort && (
+                          <span
+                            className="shrink-0 font-mono text-[11px]"
+                            title="Thinking effort the run used"
+                          >
+                            · {r.effort}
+                          </span>
+                        )}
                       </p>
                     )}
                     {r.error && (
