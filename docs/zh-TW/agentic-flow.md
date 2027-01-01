@@ -185,7 +185,7 @@ sequenceDiagram
 | 內建 loop 用完一次雲端 delivery 的時間（見下） | 系統訊息 | `TODO`，以新的 run 繼續（連續最多 5 次，中間的 Auto-recover 重試略過不算，之後 `WAITING_HUMAN`） | SUCCEEDED（`continued`） |
 | 其他原因結束（伺服器停止、delivery 的請求被切斷） | 系統訊息（說明中斷，可回覆繼續） | `WAITING_HUMAN` | FAILED |
 | 程序重啟、租約過期 | 系統訊息（說明中斷） | `WAITING_HUMAN` | FAILED |
-| 暫時性失敗（LLM 或連線錯誤、runner 遺失或沒人接、runner／ACP 的不明錯誤、中斷、租約過期）且開啟 **Auto-recover**（§6.4） | 原本的系統訊息，再加「Auto-recover k of n: a fresh run starts in …」 | `TODO`，等退避時間過後才可認領 | FAILED（`retry`） |
+| 暫時性失敗（LLM 或連線錯誤、runner 遺失或沒人接、runner／ACP 的不明錯誤（agent 不提供的 effort 或模型除外）、中斷、租約過期）且開啟 **Auto-recover**（§6.4） | 原本的系統訊息，再加「Auto-recover k of n: a fresh run starts in …」 | `TODO`，等退避時間過後才可認領 | FAILED（`retry`） |
 | 同上，但已超過 agent 的 Auto-recover 上限 | 原本的系統訊息，再加「Auto-recover gave up after n attempts in a row」 | `WAITING_HUMAN` | FAILED |
 
 **雲端 delivery**（`CUEFLOW_QUEUE=cloudtasks`）：一次執行跑在一個 Cloud Tasks delivery 裡，也就是一個 HTTP 請求，Cloud Tasks 和 Cloud Run 都會在 30 分鐘後切斷它。一個 delivery 只在前 20 分鐘認領新工作。內建 loop 過了 25 分鐘就不再開新回合，改由下一個 delivery 以新的 run 繼續（和一般 run 一樣從 brief 與對話串開始）。跑在 runner 上的 run 會在 28 分鐘時交棒：runner 上的 agent 繼續工作，下一個 delivery 接著看同一個 job，所以長時間的 QA 或建置不會被請求上限砍掉。直接在 CueFlow 主機上跑的 ACP agent 無法交棒，超過 30 分鐘會被中斷。
@@ -208,7 +208,7 @@ run 要比它的第一個 prompt 多長出模型上限的十分之一，才會�
 
 ### 6.4 Auto-recover
 
-agent 的 **Auto-recover** 設定（`auto_recover`，0–10，預設 0 = 關閉；適用內建、runner 與 ACP runtime，不適用自行回報 run 的外部 self-driven agent）是「因暫時性原因而失敗的 run，連續最多幾次會自動重新開始，而不是等人處理」。在 **Agents** 頁打開該 agent，填寫 **Auto-recover** 欄位（外部 runtime 不會顯示這個欄位）；也可以用 `PATCH /agents/{id}` 或在 team template 裡帶 `auto_recover`（超出 0–10 的值會被夾到範圍內）。暫時性的失敗是指：內建模型呼叫失敗（context 滿了除外；目前 4xx 錯誤也算）、runner job 遺失、runner 停止回應或在 queue 逾時內沒有 runner 接手、runner 或 ACP agent 以錯誤結束、run 被中斷（伺服器停止、delivery 被切斷），或租約過期。不算暫時性的：回合用盡、context 滿了、模型的輸出上限、外部 agent 逾時或拒絕、設定錯誤，以及被人停止。
+agent 的 **Auto-recover** 設定（`auto_recover`，0–10，預設 0 = 關閉；適用內建、runner 與 ACP runtime，不適用自行回報 run 的外部 self-driven agent）是「因暫時性原因而失敗的 run，連續最多幾次會自動重新開始，而不是等人處理」。在 **Agents** 頁打開該 agent，填寫 **Auto-recover** 欄位（外部 runtime 不會顯示這個欄位）；也可以用 `PATCH /agents/{id}` 或在 team template 裡帶 `auto_recover`（超出 0–10 的值會被夾到範圍內）。暫時性的失敗是指：內建模型呼叫失敗（context 滿了除外；目前 4xx 錯誤也算）、runner job 遺失、runner 停止回應或在 queue 逾時內沒有 runner 接手、runner 或 ACP agent 以錯誤結束、run 被中斷（伺服器停止、delivery 被切斷），或租約過期。不算暫時性的：回合用盡、context 滿了、模型的輸出上限、外部 agent 逾時或拒絕、ACP agent 不提供的 effort 或模型（§6.5）、設定錯誤，以及被人停止。
 
 - 任務回到 `TODO` 並設定 `tasks.retry_at`：在那之前認領會跳過它。退避時間從 30 秒開始，每次加倍，最長 10 分鐘。新的 run 和一般 run 一樣從任務、對話串與檔案開始（§6.1）。留言會讓它立刻執行，按 Run 也是；按 Stop 則停在 `WAITING_HUMAN`。
 - 例如 `auto_recover` 設為 3：連續三次失敗會分別在 30s、1m、2m 後重新開始；第四次就等人處理，並顯示「Auto-recover gave up after 3 attempts in a row」。
@@ -228,10 +228,10 @@ agent 的 **Effort**（`effort`）是它思考的強度：`low`、`medium`、`hi
 | `openai` 與相容服務、`gemini_vertex` | `reasoning_effort`：agent 的設定，沒有就用 connector 新增的 **Effort** 欄位；兩者都空白時完全不送，因為有些模型與本機伺服器不接受這個參數。被拒絕時呼叫就失敗，絕不會拿掉它重送。GPT-5.6 的限制見下方 |
 | `acp_agent`、`runner_pool` | agent 的 `thought_level` session 選項，在選模型之後（等級依模型而定）、設定權限模式之前設定，見 [external-agents.md](external-agents.md#外部-agentacp) |
 
-等級絕不會被悄悄換成別的。run 會在模型旁記下它實際用的 effort（任務頁、`AgentRun.effort`）：內建 run 是有模型呼叫成功套用時的解析後等級，ACP 則是 agent 確認的等級。connector 在呼叫前就知道等級不支援時（`anthropic`），失敗的 run 不會 auto-recover；供應商回 400 則算一次失敗的呼叫（§6.4）。Effort 不會改變工具、核准或發布的任何規則。
+等級絕不會被悄悄換成別的。run 會在模型旁記下它實際用的 effort（任務頁、`AgentRun.effort`）：內建 run 是有模型呼叫成功套用時的解析後等級，ACP 則是 agent 確認的等級。connector 在呼叫前就知道等級不支援時（`anthropic`），失敗的 run 不會 auto-recover；`acp_agent` 與 `runner_pool` 上 agent 不提供該等級或模型、或確認的是別的等級時也不會，因為每次 run 都會以同樣方式失敗。供應商回 400，以及 ACP agent 在設定等級的請求本身回錯誤，則算一次失敗的呼叫（§6.4）。Effort 不會改變工具、核准或發布的任何規則。
 
 - **`openai` connector 上的 GPT-5.6**：CueFlow 用 Chat Completions 並帶 function tools，這些模型在那裡只接受 effort `none`，其他等級都會被拒絕（「Function tools with reasoning_effort are not supported for gpt-5.6-sol in /v1/chat/completions」），所以設了 effort 的 run 每次都會失敗。請把 agent 和 connector 的 Effort 都留空，模型仍會以預設強度思考。connector 的測試不帶工具，抓不到這個問題。詳見 [Microsoft 的表格](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning)，其中也列出連 effort 留空都不接受工具的 GPT-6 模型。
-- **升級**：migration 0031 會在啟動時執行，新增 `agents.effort` 與 `agent_runs.effort`，既有資料都是 `''`，設定之前行為不變。這版之前的 runner 會忽略 job 的 effort、也不回報：run 照常以 agent 的預設值進行，不記錄 effort，對話串會出現「The runner did not confirm effort high (it may predate effort support); the agent used its default.」。更新 runner 後才會套用。
+- **升級**：migration 0031 會在啟動時執行，新增 `agents.effort` 與 `agent_runs.effort`，既有資料都是 `''`，設定之前行為不變。這版之前的 runner 會忽略 job 的 effort、也不回報：run 照常以 agent 的預設值進行，不記錄 effort，對話串會出現「The runner did not confirm effort high (it may predate effort support); the agent used its default.」。更新 runner 後才會套用。這項修正之前的 runner 會把 agent 不提供的等級或模型當成一般錯誤回報，所以開啟 Auto-recover 時那次 run 仍會像以前一樣重試；runner 協定沒有改變，較新的 runner 搭配較舊的伺服器也一樣。
 
 ## 7. 委派與恢復
 
