@@ -315,7 +315,7 @@ context window, the model's output limit, an external agent's timeout or refusal
 
 ### 6.5 Effort
 An agent's **Effort** (`effort`) is how hard it thinks: `low`, `medium`, `high`, `xhigh`, `max`, or a level the provider
-or agent CLI defines (Codex's `minimal`, say). Set it on the **Agents** page (the field suggests the common levels and
+or agent CLI defines (OpenAI's `none`, say). Set it on the **Agents** page (the field suggests the common levels and
 is not shown for an external runtime), with `PATCH /agents/{id}`, or in a team template. Blank keeps what happened
 before: the connector's setting, else the provider's or CLI's default. So two agents on one connector can think at
 different levels.
@@ -326,7 +326,7 @@ connector's (built-in only), the provider's or CLI's default.
 | Runtime | How it is set |
 |---|---|
 | `anthropic` (and Claude on Bedrock or Vertex) | `output_config.effort`: the agent's, else the connector's (default `high`). A level other than `low`, `medium`, `high`, `xhigh`, `max` fails the run before any call, listing them; a level the model rejects fails with the provider's error |
-| `openai` and compatible, `gemini_vertex` | `reasoning_effort`: the agent's, else the connector's new **Effort** field; not sent at all when both are blank, as some models and local servers refuse it. A refusal fails the call: the request is never retried without it |
+| `openai` and compatible, `gemini_vertex` | `reasoning_effort`: the agent's, else the connector's new **Effort** field; not sent at all when both are blank, as some models and local servers refuse it. A refusal fails the call: the request is never retried without it. See the note on GPT-5.6 below |
 | `acp_agent`, `runner_pool` | The agent's `thought_level` session option, set after the model (the levels depend on it) and before the permission mode, see [external-agents.md](external-agents.md#external-agents-acp) |
 
 A level is never swapped for another. The run records the effort it used next to the model (task page, `AgentRun.effort`):
@@ -334,6 +334,12 @@ the level resolved for a built-in run once a model call succeeded with it, the o
 level fails is not auto-recovered when the connector knew before calling (`anthropic`); a provider's 400 counts as a
 failed call (§6.4). Effort changes nothing about tools, approvals or publishing.
 
+- **GPT-5.6 on the `openai` connector**: CueFlow calls Chat Completions with function tools, where these models refuse
+  any effort but `none` ("Function tools with reasoning_effort are not supported for gpt-5.6-sol in
+  /v1/chat/completions"), so every run with one fails. Leave Effort blank on both the agent and the connector: the
+  model then still reasons, at its default. The connector's test sends no tools, so it does not catch this. See
+  [Microsoft's table](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning), which also lists the GPT-6
+  models that refuse tools there with a blank effort too.
 - **Upgrading**: migration 0031 runs at startup and adds `agents.effort` and `agent_runs.effort`, `''` for every
   existing row, so nothing changes until you set it. A runner from before this version ignores the job's effort and
   reports none: the run goes ahead at the agent's default, records no effort, and the thread says "The runner did not

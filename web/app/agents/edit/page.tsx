@@ -75,7 +75,7 @@ const blank = (): AgentInput => ({
   is_active: true,
 });
 
-// Suggested effort levels; a provider or agent CLI may define others (Codex's minimal, ...).
+// Suggested effort levels; a provider or agent CLI may define others (OpenAI's none, ...).
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 function slugify(name: string): string {

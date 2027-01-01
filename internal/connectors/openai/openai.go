@@ -70,7 +70,7 @@ func init() {
 // effortField is sent as reasoning_effort, only when set (some models and local servers refuse the
 // key); an agent's effort takes its place.
 var effortField = connector.Field{Key: "effort", Label: "Effort", Type: connector.FieldString,
-	Help: "Sent as reasoning_effort, e.g. low, medium or high (the levels depend on the model). Blank: not sent, so the model's default applies"}
+	Help: "Sent as reasoning_effort, e.g. low, medium or high (the levels depend on the model). Blank: not sent, so the model's default applies. Leave it blank for GPT-5.6, which refuses an effort together with an agent's tools"}
 
 // contextWindowField is the model's input limit, for showing how full a run's context is. It
 // depends on the model (and, for local servers, on how they were started), not the provider, so
