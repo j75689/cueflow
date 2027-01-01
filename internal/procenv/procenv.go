@@ -31,6 +31,12 @@ func Reexec(path string, argv []string) error {
 	return syscall.Exec(path, argv, os.Environ())
 }
 
+// SelfCommandContext is exec.CommandContext for the CueFlow binary at path, which keeps the whole environment like
+// Reexec: a runner checking that its updated binary starts with the runner's own settings.
+func SelfCommandContext(ctx context.Context, path string, args []string) *exec.Cmd {
+	return exec.CommandContext(ctx, path, args...)
+}
+
 // Env is this process's environment without CueFlow's own settings, followed by extra ("K=V", set by the
 // connector, so it may name anything). Dropped: every CUEFLOW_* and DATABASE_* variable, which covers
 // every config.SecretVars name and its _FILE (a test keeps it so) and CueFlow's other settings. Everything else stays:

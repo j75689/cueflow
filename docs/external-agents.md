@@ -124,12 +124,15 @@ The Runners page flags a runner older than the server. **Update now** (dashboard
 ask for it) asks it to move to the server's version, and the page shows how that goes. The server only names its
 version. The runner downloads that release's `cueflow-<os>-<arch>` from GitHub and checks the signature of its
 `SHA256SUMS` (the release workflow on that tag, through Sigstore's public trust root, cached next to `runner.json`)
-and the file's checksum. It runs `<new binary> version`, lets its running jobs finish, puts the new binary in place
-of the old one (keeping it as `cueflow.prev`) and restarts with the same arguments. If the new version gets no claim
-answered within two minutes, or keeps dying (its third start), the runner puts `cueflow.prev` back and reports
-*rolled back*. A failed or rolled-back update is not tried again until you click Update now again. The ACP adapters
-move with it: the presets run the versions pinned in the new binary (`npx -y <pin>`), and an adapter installed on the
-machine is used only if it is that version.
+and the file's checksum. It runs `<new binary> version`, then `<new binary> runner run -check` with the runner's own
+arguments, environment and working directory, which reads its flags and `runner.json` and exits: a new version that
+cannot start as this runner fails the update here, with its error, before anything is replaced. It then lets its
+running jobs finish, puts the new binary in place of the old one (keeping it as `cueflow.prev`) and restarts with the
+same arguments. If the new version gets no claim answered within two minutes, or keeps dying (its third start,
+counted before it reads `runner.json`), the runner puts `cueflow.prev` back and reports *rolled back* with its last
+error. A failed or rolled-back update is not tried again until you click Update now again. The ACP adapters move with
+it: the presets run the versions pinned in the new binary (`npx -y <pin>`), and an adapter installed on the machine
+is used only if it is that version.
 
 - The runner replaces its own file, so its directory must be writable by the user it runs as. A binary installed
   with `sudo install` to a root-owned `/usr/local/bin` is never updated: the runner reports *refused
@@ -142,10 +145,18 @@ machine is used only if it is that version.
 - `CUEFLOW_RUNNER_UPDATE_MODE` picks how the runner updates: `binary` (the default) replaces its own file; `image`
   only reports *image update needed* and keeps working; `image-exit` also finishes its jobs and exits with code 75.
   Anything else stops the runner at start. Both image modes are for containers (below).
-- If the download, the signature, the checksum or the swap fails, the runner reports *failed* with the reason and keeps
-  running the old binary. Its progress is kept in `update.json` next to `runner.json`; a request that failed is never
-  retried by itself. Agents with `allow_shell` can edit that file to suppress an update, but nothing in it can make
-  the runner install an unverified binary.
+- If the download, the signature, the checksum, the check or the swap fails, the runner reports *failed* with the
+  reason and keeps running the old binary. Its progress is kept in `update.json` next to `runner.json`; a request
+  that failed is never retried by itself. Agents with `allow_shell` can edit that file to suppress an update, but
+  nothing in it can make the runner install an unverified binary.
+- Upgrading: the check is made by the runner that is updating, and the count of starts by the new version. A runner
+  without them (older than the release that added `-check`) updates to any version as before, with neither. A new
+  version that does not know `-check` is updated to anyway, with a warning in the runner's log (`the new version
+  cannot check this runner's config before the swap; updating without`).
+- Not covered: a new version that passes the check before the swap but then fails at start before `runner run` has
+  parsed its flags, for example a crash in Go package initialisation that happens only under the service manager, is
+  restarted by it without being rolled back. Put `cueflow.prev` back in place of the binary by hand, then click
+  Update now again to retry.
 - **Update now** needs the admin token or Cloudflare Access. On an install with neither, `/api/v1` is open to anyone who
   can reach it, as for every other admin endpoint. The server itself is never updated this way; you deploy it.
 - In a container the image is updated as a whole instead: [deploy/runner](../deploy/runner/README.md#updating-to-the-servers-version).

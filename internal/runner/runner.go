@@ -407,10 +407,25 @@ func run(args []string, version string) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	cfgPath := fs.String("config", DefaultConfigPath(), "runner credentials file")
 	conc := fs.Int("concurrency", 0, "override the configured concurrency")
+	check := fs.Bool("check", false, "read the flags and config as a start would, then exit (an update checks its new binary so)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	exe, err := executable()
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	var counted *updater
+	if !*check {
+		if counted, err = countStart(statePath(*cfgPath), exe, version, logger); err != nil {
+			logger.Error("could not roll back the update; this version keeps running", "err", err)
+		}
+	}
 	c, err := LoadConfig(*cfgPath)
+	if counted != nil {
+		counted.keepStartError(err)
+	}
 	if err != nil {
 		return err
 	}
@@ -418,7 +433,9 @@ func run(args []string, version string) error {
 		c.Concurrency = *conc
 	}
 	c.Version = version
-	logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	if *check {
+		return nil
+	}
 	// Jobs do not end with the signal: they get the shutdown grace to finish, while no new work is claimed.
 	passes := &claimPasses{}
 	defer passes.stopAll()
@@ -430,12 +447,8 @@ func run(args []string, version string) error {
 		drainOnSignal(sigs, c.shutdownGrace(), passes.stopAll, cancelJobs, logger)
 		signal.Stop(sigs) // after the second signal, one more stops the process at once
 	}()
-	exe, err := executable()
-	if err != nil {
-		return err
-	}
 	r := New(c, logger)
-	u := newUpdater(r, *cfgPath, exe, passes.stop)
+	u := newUpdater(r, args, *cfgPath, exe, passes.stop)
 	if err := u.start(); err != nil {
 		logger.Error("could not roll back the update; this version keeps running", "err", err)
 	}

@@ -76,6 +76,19 @@ claude mcp add --transport http cueflow http://localhost:3000/mcp \
 
 本機政策優先：Runner 自己的 `runner.json` 只能縮小伺服器的要求（允許的 preset、禁用網路、要執行的指令、ACP 登入方式），`cueflow runner status` 可檢查連線，在後台撤銷 Runner 會立即讓它停止。CueFlow 放在 Cloudflare Access 後面時，註冊時帶上 service token 的 header（`register --header 'CF-Access-Client-Id: ...'`），之後每個請求都會帶上，而且不會交給 agent。細節與範例見 [api.md](../api.md#runners)（英文）。
 
+### 更新 Runner
+
+Runners 頁面會標出比伺服器舊的 Runner，按 **Update now** 會要它改用伺服器的版本。Runner 從 GitHub 下載該版的 `cueflow-<os>-<arch>`，
+驗證 `SHA256SUMS` 的簽章與檔案的 checksum，執行 `<新執行檔> version`，再以 Runner 自己的參數、環境變數與工作目錄執行
+`<新執行檔> runner run -check`：它讀取參數與 `runner.json` 後就結束。新版本若無法以這個 Runner 的設定啟動，更新會在這一步以它的錯誤訊息失敗，
+不會替換任何東西。接著 Runner 讓執行中的 job 做完，把新執行檔換上（舊的留作 `cueflow.prev`），並以相同參數重新啟動。新版本若兩分鐘內沒有任何
+claim 得到回應，或一直啟動失敗（第三次啟動，在讀取 `runner.json` 之前就計數），Runner 會把 `cueflow.prev` 換回來，並回報 *rolled back* 與最後的錯誤。
+失敗或已回滾的更新不會自己重試，要再按一次 Update now。細節見英文版的 [Updating a runner](../external-agents.md#updating-a-runner)。
+
+- 升級須知：替換前的檢查由負責更新的 Runner 執行，啟動次數則由新版本計算。沒有這兩項的舊 Runner（早於加入 `-check` 的版本）照舊更新，兩者都沒有。新版本若不認得 `-check`，仍會更新，並在 Runner 的日誌留下警告（`the new version cannot check this runner's config before the swap; updating without`）。
+- 不涵蓋的情況：新版本通過了替換前的檢查，卻在啟動時、`runner run` 解析參數之前就失敗（例如只在服務管理器底下才發生的 Go 套件初始化當機），
+  服務管理器會一直重新啟動它，而不會回滾。請手動把 `cueflow.prev` 換回執行檔的位置，再按一次 Update now 重試。
+
 想讓 agent 碰不到你自己的登入，可以把 Runner 放進容器：它只拿到專屬的 Claude token、另給的 GitHub token 和乾淨的工作目錄，見 [deploy/runner](../../deploy/runner/README.md)（英文）。要在那個容器裡加工具或其他 agent CLI，見 [runner-image.md](runner-image.md)。
 
 ## 自主驅動的 agent

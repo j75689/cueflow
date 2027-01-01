@@ -1,11 +1,13 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,10 +103,12 @@ const maxFailed = 20
 // updater carries out the server's update requests for a runner.
 type updater struct {
 	r          *Runner
+	log        *slog.Logger
 	mode       string
-	exe        string // the executable, symlinks resolved
-	statePath  string // update.json
-	sigstore   string // Sigstore trust root cache
+	args       []string // the arguments of `runner run`
+	exe        string   // the executable, symlinks resolved
+	statePath  string   // update.json
+	sigstore   string   // Sigstore trust root cache
 	stopClaims func()
 
 	mu      sync.Mutex
@@ -118,18 +122,23 @@ type updater struct {
 	sending bool // flush is sending rec.Unsent
 }
 
-// newUpdater sets up updates for r, whose config was read from cfgPath and whose executable is exe; stopClaims
-// makes r's Loop drain and return.
-func newUpdater(r *Runner, cfgPath, exe string, stopClaims func()) *updater {
+// newUpdater sets up updates for r, started with the arguments args of `runner run`, whose config was read from
+// cfgPath and whose executable is exe; stopClaims makes r's Loop drain and return.
+func newUpdater(r *Runner, args []string, cfgPath, exe string, stopClaims func()) *updater {
 	dir := filepath.Dir(cfgPath)
-	u := &updater{r: r, mode: r.cfg.updateMode, exe: exe, statePath: filepath.Join(dir, "update.json"),
+	u := &updater{r: r, log: r.log, mode: r.cfg.updateMode, args: args, exe: exe, statePath: statePath(cfgPath),
 		sigstore: filepath.Join(dir, "sigstore"), stopClaims: stopClaims, handled: map[string]bool{}}
 	r.upd = u
 	return u
 }
 
-// executable is the running binary's path, symlinks resolved: the file an update replaces.
-func executable() (string, error) {
+// statePath is update.json, next to the config at cfgPath.
+func statePath(cfgPath string) string {
+	return filepath.Join(filepath.Dir(cfgPath), "update.json")
+}
+
+// executable is the running binary's path, symlinks resolved: the file an update replaces. Tests replace it.
+var executable = func() (string, error) {
 	exe, err := os.Executable()
 	if err == nil {
 		exe, err = filepath.EvalSymlinks(exe)
@@ -146,7 +155,7 @@ func (u *updater) load() {
 		err = json.Unmarshal(raw, &u.rec)
 	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		u.r.log.Warn("update state unreadable; starting afresh", "path", u.statePath, "err", err)
+		u.log.Warn("update state unreadable; starting afresh", "path", u.statePath, "err", err)
 		u.rec = updateRecord{}
 	}
 }
@@ -160,7 +169,7 @@ func (u *updater) save() {
 		err = os.Rename(tmp, u.statePath)
 	}
 	if err != nil {
-		u.r.log.Warn("could not save the update state", "path", u.statePath, "err", err)
+		u.log.Warn("could not save the update state", "path", u.statePath, "err", err)
 	}
 }
 
@@ -243,9 +252,41 @@ func (u *updater) send(rep runnerapi.UpdateReport, tries int) bool {
 	}
 }
 
-// start runs before the loop. A new binary that has not confirmed yet counts this start and has confirmWithin
-// to confirm, but is rolled back at once on its maxStarts-th start. An old binary that is back reports so, and
-// one stopped in the middle of an update reports that update failed, so that an admin can ask again.
+// countStart runs when `runner run` starts, before it reads its config: a new binary that has not confirmed yet
+// counts this start, and is rolled back at once on its maxStarts-th, also when it keeps failing before it gets
+// as far as its config. It returns the updater to keep this start's error with (keepStartError), nil if no update
+// waits for this version; and an error only if a rollback failed.
+func countStart(statePath, exe, version string, log *slog.Logger) (*updater, error) {
+	u := &updater{log: log, exe: exe, statePath: statePath}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.load()
+	if u.rec.Phase != phaseSwapped || runnerapi.CompareVersion(version, u.rec.Target) != runnerapi.VersionCurrent {
+		return nil, nil // start deals with it
+	}
+	u.rec.Starts++
+	u.save()
+	if u.rec.Starts >= maxStarts {
+		return nil, u.rollback(fmt.Sprintf("v%s started %d times without getting a claim answered", u.rec.Target, u.rec.Starts))
+	}
+	return u, nil
+}
+
+// keepStartError records err, which ended this start of the new binary, for the rollback to report; nil (this
+// start read its config) clears an earlier start's error, which no longer applies.
+func (u *updater) keepStartError(err error) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	u.rec.Error = ""
+	if err != nil {
+		u.rec.Error = err.Error()
+	}
+	u.save()
+}
+
+// start runs before the loop, after countStart. A new binary that has not confirmed yet has confirmWithin to
+// confirm. An old binary that is back reports so, and one stopped in the middle of an update reports that update
+// failed, so that an admin can ask again.
 func (u *updater) start() error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -262,11 +303,6 @@ func (u *updater) start() error {
 			u.abandon(fmt.Sprintf("the update did not take: this runner runs %q", u.r.cfg.Version))
 			return nil
 		}
-		u.rec.Starts++
-		u.save()
-		if u.rec.Starts >= maxStarts {
-			return u.rollback(fmt.Sprintf("v%s started %d times without getting a claim answered", u.rec.Target, u.rec.Starts))
-		}
 		u.r.log.Info("running the updated version; it is kept once the server answers a claim", "version", u.r.cfg.Version, "within", confirmWithin)
 		u.timer = time.AfterFunc(confirmWithin, func() {
 			u.mu.Lock()
@@ -274,6 +310,7 @@ func (u *updater) start() error {
 			if u.rec.Phase == phaseSwapped {
 				if err := u.rollback(fmt.Sprintf("v%s got no claim answered within %s", u.rec.Target, confirmWithin)); err != nil {
 					u.r.log.Error("could not roll back", "err", err)
+					go u.flush(reportTries)
 				}
 			}
 		})
@@ -300,14 +337,17 @@ func (u *updater) abandon(reason string) {
 	go u.flush(reportTries)
 }
 
-// rollback puts the previous binary back and runs it; it returns only if that failed. The caller holds u.mu.
+// rollback puts the previous binary back and runs it; it returns only if that failed, and then records the
+// failure in Unsent without sending it: flush drops it, since this process runs the target. The caller holds u.mu.
 func (u *updater) rollback(reason string) error {
-	u.r.log.Error("rolling back the update", "target", u.rec.Target, "reason", reason)
+	if u.rec.Error != "" {
+		reason += "; last error: " + u.rec.Error
+	}
+	u.log.Error("rolling back the update", "target", u.rec.Target, "reason", reason)
 	if err := os.Rename(u.exe+".prev", u.exe); err != nil {
 		u.rec.Phase = ""
 		u.ended(u.rec.RequestID, u.rec.Target, runnerapi.UpdateFailed, reason+"; and the previous binary could not be restored: "+err.Error())
 		u.markFailed(u.rec.Target, u.rec.RequestID)
-		go u.flush(reportTries)
 		return fmt.Errorf("restore the previous binary: %w", err)
 	}
 	u.rec.Phase, u.rec.Error = phaseRolledBack, reason
@@ -411,6 +451,11 @@ func (u *updater) handle(target, id string) {
 		return
 	}
 	if err := smokeTest(ctx, next, target); err != nil {
+		os.Remove(next)
+		fail(err)
+		return
+	}
+	if err := u.checkRun(ctx, next, target); err != nil {
 		os.Remove(next)
 		fail(err)
 		return
@@ -542,6 +587,31 @@ func smokeTest(ctx context.Context, path, v string) error {
 		return fmt.Errorf("the new binary says %q, want %q", got, "cueflow "+v)
 	}
 	return nil
+}
+
+// checkRun runs the new binary at path as this runner: `runner run -check` with this process's arguments,
+// environment and working directory reads the runner's flags and config and exits. A version without -check
+// passes: smokeTest ran it already.
+func (u *updater) checkRun(ctx context.Context, path, target string) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	var stderr bytes.Buffer
+	cmd := procenv.SelfCommandContext(ctx, path, append([]string{"runner", "run", "-check"}, u.args...))
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err == nil {
+		return nil
+	}
+	if strings.Contains(stderr.String(), "flag provided but not defined: -check") {
+		u.r.log.Warn("the new version cannot check this runner's config before the swap; updating without", "target", target)
+		return nil
+	}
+	why := err.Error()
+	lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
+	if last := strings.TrimSpace(lines[len(lines)-1]); last != "" {
+		why = strings.ToValidUTF8(last[:min(len(last), 300)], "")
+	}
+	return fmt.Errorf("the new version cannot start as this runner: %s", why)
 }
 
 // writable reports whether files can be created in dir.
