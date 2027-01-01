@@ -25,7 +25,7 @@ their forms are generated from the plugin's config schema. To write a new one, s
 | Claude on Amazon Bedrock | Bedrock API key · AWS access key + secret (+ session token) · AWS profile · or blank to use the default AWS credential chain (env vars, `~/.aws`, IAM role) |
 | Claude on Google Vertex AI | Service account key JSON · or blank to use Application Default Credentials |
 | Gemini on Google Vertex AI | Same as above (for example `gcloud auth application-default login`). Needs a GCP project with billing enabled; billed by GCP, not by Google AI subscriptions |
-| OpenAI-compatible | API key (Bearer; `api-key` header for Azure) · extra headers for gateways · none for local servers. Presets: OpenAI, OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI |
+| OpenAI-compatible | API key (Bearer; `api-key` header for Azure) · extra headers for gateways · none for local servers. Presets: OpenAI, OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI. The **API** field picks the endpoint: `auto` (default) uses the Responses API for OpenAI and Azure's v1 endpoint and Chat Completions for the rest; pick `chat` for a server without `/responses`. Azure's legacy endpoint (with an API version) is Chat Completions only |
 
 Credentials entered in the UI are encrypted per connector (AES-256-GCM, bound to the connector row) and win
 over server environment variables. For environment variables or credential files in Docker, see
