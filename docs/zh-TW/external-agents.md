@@ -85,6 +85,7 @@ Runners 頁面會標出比伺服器舊的 Runner，按 **Update now** 會要它�
 claim 得到回應，或一直啟動失敗（第三次啟動，在讀取 `runner.json` 之前就計數），Runner 會把 `cueflow.prev` 換回來，並回報 *rolled back* 與最後的錯誤。
 失敗或已回滾的更新不會自己重試，要再按一次 Update now。細節見英文版的 [Updating a runner](../external-agents.md#updating-a-runner)。
 
+- 升級須知：替換前的檢查由負責更新的 Runner 執行，啟動次數則由新版本計算。沒有這兩項的舊 Runner（早於加入 `-check` 的版本）照舊更新，兩者都沒有。新版本若不認得 `-check`，仍會更新，並在 Runner 的日誌留下警告（`the new version cannot check this runner's config before the swap; updating without`）。
 - 不涵蓋的情況：新版本通過了替換前的檢查，卻在啟動時、`runner run` 解析參數之前就失敗（例如只在服務管理器底下才發生的 Go 套件初始化當機），
   服務管理器會一直重新啟動它，而不會回滾。請手動把 `cueflow.prev` 換回執行檔的位置，再按一次 Update now 重試。
 
