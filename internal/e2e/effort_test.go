@@ -56,3 +56,25 @@ func TestEffortInTheStore(t *testing.T) {
 		t.Fatalf("finished run: model %q effort %q", r.Model, r.Effort)
 	}
 }
+
+// PATCH /agents/{id} sets effort, "" clears it, a bad shape is a 400, and leaving it out keeps it.
+func TestEffortInTheAPI(t *testing.T) {
+	e, team := crewSetup(t)
+	path := "/agents/" + team["writer"].ID.String()
+	var a store.Agent
+	if code := e.do("PATCH", path, map[string]any{"effort": "High"}, &a); code != 200 || a.Effort != "high" {
+		t.Fatalf("set: %d %q", code, a.Effort)
+	}
+	if code := e.do("PATCH", path, map[string]any{"max_turns": 9}, &a); code != 200 || a.Effort != "high" {
+		t.Fatalf("effort left out: %d %q", code, a.Effort)
+	}
+	if code := e.do("PATCH", path, map[string]any{"effort": "very high"}, nil); code != 400 {
+		t.Fatalf("bad effort: %d", code)
+	}
+	if code := e.do("PATCH", path, map[string]any{"effort": ""}, &a); code != 200 || a.Effort != "" {
+		t.Fatalf("clear: %d %q", code, a.Effort)
+	}
+	if code := e.do("POST", "/agents", map[string]any{"name": "Fast", "effort": "low"}, &a); code != 201 || a.Effort != "low" {
+		t.Fatalf("create: %d %q", code, a.Effort)
+	}
+}

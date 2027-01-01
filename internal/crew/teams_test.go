@@ -1,6 +1,7 @@
 package crew
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -39,6 +40,16 @@ func TestTeamTemplateFile(t *testing.T) {
 	}
 	if err := exp.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	// Effort goes out and back in, and is left out of the file when blank.
+	exp = TeamFromAgents("Org", []*store.Agent{{Name: "A", Slug: "a", Effort: "low"}, {Name: "B", Slug: "b"}})
+	raw, _ := json.Marshal(exp)
+	if strings.Count(string(raw), `"effort"`) != 1 {
+		t.Fatalf("export JSON: %s", raw)
+	}
+	back, err := ParseTeam(raw)
+	if err != nil || back.Agents[0].Agent(org).Effort != "low" || back.Agents[1].Agent(org).Effort != "" {
+		t.Fatalf("effort round trip: %+v %v", back, err)
 	}
 	if _, err := ParseTeam([]byte(strings.ReplaceAll(good, `"version":1`, `"version":0`))); err != nil {
 		t.Fatalf("version omitted/zero must be accepted: %v", err)
