@@ -213,17 +213,21 @@ An agent is a configured role (persona + capabilities + connectors) that works t
   "max_turns":12,"is_active":true,
   "auto_handoff":false,                    // continue a hand-off (with a note) without waiting, up to 3 in a row; always false with a runtime connector
   "auto_recover":0,                        // failed runs in a row (transient failures) that start again on their own after a backoff, 0-10 (clamped); 0 = off
+  "effort":"",                             // thinking effort: low|medium|high|xhigh|max or a provider's own level, stored lowercase; "" = the connector's setting, else the provider's or CLI's default
   "stats":{"open_tasks":2,"running":1},
   "created_at":"...","updated_at":"..."
 }
 ```
 `role` ∈ `manager | researcher | writer | editor | custom` (cosmetic grouping). `slug` is unique, `[a-z0-9-]`, used for `@mentions`.
+`effort` is free text of up to 32 lowercase letters, digits, `-` and `_` (`""` clears it; another shape is `400`): the
+levels depend on the provider and model, and a level the model doesn't offer fails the run, listing the levels where
+the backend says them (see [agentic-flow.md](agentic-flow.md#65-effort)). Not used by external (self-driven) runtimes.
 
 | Method | Path | Body | Notes |
 |---|---|---|---|
 | GET | `/agents` | | → `[Agent]` |
 | POST | `/agents` | Agent fields (no id/stats/timestamps); `slug` derived from name if omitted | |
-| POST | `/agents/template` | A team template file: `{"version":1,"name","description","agents":[{"name","slug","avatar","role","description","instructions","capabilities","platforms","language","max_turns","auto_handoff","auto_recover"}]}` (example: `templates/social-content.json`) | Imports the roles the org does not have yet (matched by slug), so importing twice or over a hand-made team only adds what is missing → `200 {"created":[Agent, ...],"skipped":["writer"]}`; a malformed file or an unknown capability/role/platform is `400` |
+| POST | `/agents/template` | A team template file: `{"version":1,"name","description","agents":[{"name","slug","avatar","role","description","instructions","capabilities","platforms","language","max_turns","auto_handoff","auto_recover","effort"}]}` (example: `templates/social-content.json`) | Imports the roles the org does not have yet (matched by slug), so importing twice or over a hand-made team only adds what is missing → `200 {"created":[Agent, ...],"skipped":["writer"]}`; a malformed file or an unknown capability/role/platform is `400` |
 | GET | `/agents/template` | | The org's agents as a template file (no ids, connectors or stats), `Content-Disposition: attachment` |
 | GET/PATCH/DELETE | `/agents/{id}` | | PATCH = partial; DELETE unassigns its tasks |
 | GET | `/agents/{id}/memories` | | → `[{"id","agent_id","content","created_at"}]` newest first |
@@ -332,6 +336,8 @@ credentials, and reports back. Point an agent at runners with a `runner_pool` ru
 (`labels`, `label_match`, `preset`, `model`, `timeout_minutes`, `queue_timeout_minutes`, `allow_web`). `model` (also a field of
 `acp_agent`) is chosen through the agent's ACP `model` session option, by id or display name; the run fails and
 lists the available models if the agent does not offer it. A runner's local `models` map pins its own and wins.
+The agent's `effort` is set the same way, through the agent's `thought_level` session option, after the model; a runner's
+`efforts` map pins it per preset and wins.
 A runner takes a job only if it
 has the labels the connector asks for and serves the job's org: every label with `label_match` `all` (the
 default), at least one with `any`; a connector with no labels accepts any runner. The agent still works through CueFlow's
@@ -413,10 +419,10 @@ reverse proxy that guards the admin API must let this path through. A runner spe
 |---|---|---|
 | POST | `/register` | `{token, name, version, platform, labels, concurrency, protocol}` trades a registration token for a runner token (`401` if used/expired). Labels set at registration win; the runner's own are used only when the registration has none |
 | POST | `/update` | `{protocol, request_id, target, state, error?}`: the runner's report on the request it was given (`X-CueFlow-Update-Id`). `state` is any update state above except `pending` (else `400 invalid_state`). A report for a request an admin has since replaced is ignored → `200 {"accepted":true|false}` |
-| POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` `runner_revoked` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
+| POST | `/jobs/claim` | `{protocol, wait?, version?, concurrency?}`; stores `version` and `concurrency` on the runner when present (older runners leave them out and keep what is stored); holds the request up to `wait` seconds (0–25) for work to arrive, 25 when `wait` is absent (the long poll of older runners) → `200 {id, task_id, title, preset, effort?, prompt, mcp_path, timeout_seconds, allow_web}` or `204`. `401` `runner_revoked` once the runner is revoked or disabled. The runner reaches the tool server at its registered URL + `mcp_path` |
 | POST | `/jobs/{id}/events` | `{events:[{kind: message\|tool_call\|tool_result\|system, content, data}]}` → thread messages; also extends the lease. → `{"cancel":bool}` |
 | POST | `/jobs/{id}/heartbeat` | Extends the 2-minute lease (send every 30 s) → `{"cancel":bool}`; `cancel` means stop the agent |
-| POST | `/jobs/{id}/complete` | `{stop_reason, final_text, agent_name, tool_calls, input_tokens, output_tokens, error, timed_out, canceled}` → `{"accepted":bool}` |
+| POST | `/jobs/{id}/complete` | `{stop_reason, final_text, agent_name, tool_calls, input_tokens, output_tokens, error, timed_out, canceled, effort?}` → `{"accepted":bool}`. `effort` is the level the agent confirmed; a runner from before it leaves it out, and the run then records no effort |
 
 Local policy always wins: the runner's own config (`allow_presets`, `deny_web`, `commands`) can only narrow what
 the server asks for, and shell/file tools are refused as for any external agent, unless the machine's owner set
@@ -527,7 +533,9 @@ now; `tz` (IANA, default UTC) sets the day boundaries for `daily`.
   usage), so totals may undercount.
 - `by_model.connector_name` is `""` when the connector was deleted; `runtime` is `acp` for external agents.
 
-`AgentRun` additionally carries `"connector_id":"uuid|null","model":"...","runtime":"builtin|acp"`, and
+`AgentRun` additionally carries `"connector_id":"uuid|null","model":"...","runtime":"builtin|acp"`, `"effort"` (the
+effort the run used: the level resolved for a built-in run, the one the ACP agent confirmed; `""` when none was set or a
+runner didn't confirm it), and
 `"cache_read_tokens"` / `"cache_write_tokens"` (the parts of its `input_tokens` read from and written to the
 prompt cache), and `"context_tokens"` / `"context_window"`: the prompt of the run's latest model call (how full its
 context is; `input_tokens` adds up every call) and the model's input limit, `0` when unknown. The window comes from the

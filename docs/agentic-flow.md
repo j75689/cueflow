@@ -313,6 +313,32 @@ context window, the model's output limit, an external agent's timeout or refusal
   rolling back to an older binary leaves the columns in place, and that binary claims a task waiting out a backoff
   at once.
 
+### 6.5 Effort
+An agent's **Effort** (`effort`) is how hard it thinks: `low`, `medium`, `high`, `xhigh`, `max`, or a level the provider
+or agent CLI defines (Codex's `minimal`, say). Set it on the **Agents** page (the field suggests the common levels and
+is not shown for an external runtime), with `PATCH /agents/{id}`, or in a team template. Blank keeps what happened
+before: the connector's setting, else the provider's or CLI's default. So two agents on one connector can think at
+different levels.
+
+The level used is, first to last: a runner's pin for the preset (`efforts` in `runner.json`), the agent's, the
+connector's (built-in only), the provider's or CLI's default.
+
+| Runtime | How it is set |
+|---|---|
+| `anthropic` (and Claude on Bedrock or Vertex) | `output_config.effort`: the agent's, else the connector's (default `high`). A level other than `low`, `medium`, `high`, `xhigh`, `max` fails the run before any call, listing them; a level the model rejects fails with the provider's error |
+| `openai` and compatible, `gemini_vertex` | `reasoning_effort`: the agent's, else the connector's new **Effort** field; not sent at all when both are blank, as some models and local servers refuse it. A refusal fails the call: the request is never retried without it |
+| `acp_agent`, `runner_pool` | The agent's `thought_level` session option, set after the model (the levels depend on it) and before the permission mode, see [external-agents.md](external-agents.md#external-agents-acp) |
+
+A level is never swapped for another. The run records the effort it used next to the model (task page, `AgentRun.effort`):
+the level resolved for a built-in run, the one the ACP agent confirmed. A run whose level fails is not auto-recovered
+when the connector knew before calling (`anthropic`); a provider's 400 counts as a failed call (§6.4). Effort changes
+nothing about tools, approvals or publishing.
+
+- **Upgrading**: migration 0031 runs at startup and adds `agents.effort` and `agent_runs.effort`, `''` for every
+  existing row, so nothing changes until you set it. A runner from before this version ignores the job's effort and
+  reports none: the run goes ahead at the agent's default, records no effort, and the thread says "The runner did not
+  confirm effort high (it may predate effort support); the agent used its default." Update the runner to apply it.
+
 ## 7. Delegation and resumption
 
 ```mermaid

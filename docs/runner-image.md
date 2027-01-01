@@ -98,6 +98,7 @@ The mapping lives in `runner.json` in the `config` volume, next to the credentia
   "commands": { "gemini": "gemini --acp", "custom": "/usr/local/bin/my-acp-server --stdio" },
   "auth_methods": { "custom": "oauth-personal" },
   "models": { "gemini": "gemini-2.5-pro" },
+  "efforts": { "codex": "medium" },
   "allow_presets": ["claude-code", "gemini"]
 }
 ```
@@ -105,6 +106,7 @@ The mapping lives in `runner.json` in the `config` volume, next to the credentia
 - `commands` replaces a preset's launch command.
 - `auth_methods` names the ACP `authenticate` method, for agents that require one.
 - `models` pins a model. It wins over the model the server asks for.
+- `efforts` pins a thinking effort, set through the agent's `thought_level` option. It wins over the agent's effort.
 - `allow_presets` refuses jobs for any other agent.
 - `headers` are sent on every request to CueFlow, for a CueFlow behind Cloudflare Access: see
   [deploy/runner](../deploy/runner/README.md#behind-cloudflare-access). Agents are never given them.

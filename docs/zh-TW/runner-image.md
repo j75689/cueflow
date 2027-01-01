@@ -89,6 +89,7 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
   "commands": { "gemini": "gemini --acp", "custom": "/usr/local/bin/my-acp-server --stdio" },
   "auth_methods": { "custom": "oauth-personal" },
   "models": { "gemini": "gemini-2.5-pro" },
+  "efforts": { "codex": "medium" },
   "allow_presets": ["claude-code", "gemini"]
 }
 ```
@@ -96,6 +97,7 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
 - `commands`：取代 preset 的啟動指令。
 - `auth_methods`：指定 ACP `authenticate` 的方法，給需要登入的 agent 用。
 - `models`：釘住模型，優先於伺服器要求的模型。
+- `efforts`：釘住思考強度（effort），透過 agent 的 `thought_level` 選項設定，優先於 agent 的 effort。
 - `allow_presets`：拒絕其他 agent 的任務。
 - `headers`：每個送往 CueFlow 的請求都會帶上，給放在 Cloudflare Access 後面的 CueFlow 用，見 [deploy/runner](../../deploy/runner/README.md#behind-cloudflare-access)（英文）。agent 拿不到這些 header。
 
