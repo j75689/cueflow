@@ -206,6 +206,21 @@ func TestEffortUnsupportedFailsWithoutRetry(t *testing.T) {
 	}
 }
 
+// A level the provider refuses fails the call like any other error, and the run records no effort:
+// no call applied it.
+func TestEffortRefusedByTheProvider(t *testing.T) {
+	e, team := crewSetup(t)
+	writer := team["writer"]
+	useEffortLLM(t, e, "", writer)
+	e.do("PATCH", "/agents/"+writer.ID.String(), map[string]any{"effort": "low"}, nil)
+	setFail(t, func(llm.Request) error { return errors.New("llm: HTTP 400: reasoning_effort") })
+	task := newTask(t, e, "Write", writer)
+	runAll(e)
+	if got := outcomes(t, e, task); got != "error" || runEfforts(t, e, task) != "[]" {
+		t.Fatalf("runs %s, efforts %s", got, runEfforts(t, e, task))
+	}
+}
+
 // An acp_agent agent's effort is set through the agent's thought_level option and recorded; a level
 // the agent doesn't offer fails the run, listing the levels, and so does an agent that confirms
 // another level than the one set.

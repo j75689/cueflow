@@ -228,7 +228,7 @@ agent 的 **Effort**（`effort`）是它思考的強度：`low`、`medium`、`hi
 | `openai` 與相容服務、`gemini_vertex` | `reasoning_effort`：agent 的設定，沒有就用 connector 新增的 **Effort** 欄位；兩者都空白時完全不送，因為有些模型與本機伺服器不接受這個參數。被拒絕時呼叫就失敗，絕不會拿掉它重送 |
 | `acp_agent`、`runner_pool` | agent 的 `thought_level` session 選項，在選模型之後（等級依模型而定）、設定權限模式之前設定，見 [external-agents.md](external-agents.md#外部-agentacp) |
 
-等級絕不會被悄悄換成別的。run 會在模型旁記下它實際用的 effort（任務頁、`AgentRun.effort`）：內建 run 是解析後的等級，ACP 則是 agent 確認的等級。connector 在呼叫前就知道等級不支援時（`anthropic`），失敗的 run 不會 auto-recover；供應商回 400 則算一次失敗的呼叫（§6.4）。Effort 不會改變工具、核准或發布的任何規則。
+等級絕不會被悄悄換成別的。run 會在模型旁記下它實際用的 effort（任務頁、`AgentRun.effort`）：內建 run 是有模型呼叫成功套用時的解析後等級，ACP 則是 agent 確認的等級。connector 在呼叫前就知道等級不支援時（`anthropic`），失敗的 run 不會 auto-recover；供應商回 400 則算一次失敗的呼叫（§6.4）。Effort 不會改變工具、核准或發布的任何規則。
 
 - **升級**：migration 0031 會在啟動時執行，新增 `agents.effort` 與 `agent_runs.effort`，既有資料都是 `''`，設定之前行為不變。這版之前的 runner 會忽略 job 的 effort、也不回報：run 照常以 agent 的預設值進行，不記錄 effort，對話串會出現「The runner did not confirm effort high (it may predate effort support); the agent used its default.」。更新 runner 後才會套用。
 

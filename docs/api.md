@@ -534,8 +534,8 @@ now; `tz` (IANA, default UTC) sets the day boundaries for `daily`.
 - `by_model.connector_name` is `""` when the connector was deleted; `runtime` is `acp` for external agents.
 
 `AgentRun` additionally carries `"connector_id":"uuid|null","model":"...","runtime":"builtin|acp"`, `"effort"` (the
-effort the run used: the level resolved for a built-in run, the one the ACP agent confirmed; `""` when none was set or a
-runner didn't confirm it), and
+effort the run used: the level resolved for a built-in run, the one the ACP agent confirmed; `""` when none was set, no
+model call applied it, or a runner didn't confirm it), and
 `"cache_read_tokens"` / `"cache_write_tokens"` (the parts of its `input_tokens` read from and written to the
 prompt cache), and `"context_tokens"` / `"context_window"`: the prompt of the run's latest model call (how full its
 context is; `input_tokens` adds up every call) and the model's input limit, `0` when unknown. The window comes from the

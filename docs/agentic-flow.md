@@ -330,9 +330,9 @@ connector's (built-in only), the provider's or CLI's default.
 | `acp_agent`, `runner_pool` | The agent's `thought_level` session option, set after the model (the levels depend on it) and before the permission mode, see [external-agents.md](external-agents.md#external-agents-acp) |
 
 A level is never swapped for another. The run records the effort it used next to the model (task page, `AgentRun.effort`):
-the level resolved for a built-in run, the one the ACP agent confirmed. A run whose level fails is not auto-recovered
-when the connector knew before calling (`anthropic`); a provider's 400 counts as a failed call (§6.4). Effort changes
-nothing about tools, approvals or publishing.
+the level resolved for a built-in run once a model call succeeded with it, the one the ACP agent confirmed. A run whose
+level fails is not auto-recovered when the connector knew before calling (`anthropic`); a provider's 400 counts as a
+failed call (§6.4). Effort changes nothing about tools, approvals or publishing.
 
 - **Upgrading**: migration 0031 runs at startup and adds `agents.effort` and `agent_runs.effort`, `''` for every
   existing row, so nothing changes until you set it. A runner from before this version ignores the job's effort and

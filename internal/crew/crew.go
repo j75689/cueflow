@@ -515,9 +515,10 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 	}
 	defer hub.Close(model)
 	run.ConnectorID, run.Model, run.Runtime = &connID, model.Model(), "builtin"
-	run.Effort = a.Effort
+	// The run records the effort once a call applied it.
+	effort := a.Effort
 	if e, ok := model.(llm.Efforter); ok {
-		run.Effort = cmp.Or(a.Effort, e.Effort())
+		effort = cmp.Or(a.Effort, e.Effort())
 	}
 	if w, ok := model.(llm.ContextWindower); ok {
 		run.ContextWindow = w.ContextWindow(ctx)
@@ -557,7 +558,6 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 				return &outcome{kind: "canceled"}
 			}
 			if errors.Is(err, llm.ErrUnsupportedEffort) {
-				run.Effort = "" // never applied
 				return &outcome{kind: "error", text: err.Error()}
 			}
 			if errors.Is(err, llm.ErrContextOverflow) {
@@ -567,6 +567,7 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 			return &outcome{kind: "error", text: err.Error(), retry: true}
 		}
 		run.Turns++
+		run.Effort = effort
 		run.InputTokens += resp.Usage.InputTokens
 		run.OutputTokens += resp.Usage.OutputTokens
 		run.CacheReadTokens += resp.Usage.CacheReadTokens
