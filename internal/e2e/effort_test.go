@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 	"sync"
 	"testing"
 
@@ -193,5 +195,42 @@ func TestEffortUnsupportedFailsWithoutRetry(t *testing.T) {
 	runs, _ := e.store.ListAgentRuns(context.Background(), task.ID)
 	if got := outcomes(t, e, task); got != "error" || runEfforts(t, e, task) != "[]" || runs[0].Error != `fake: unsupported effort "ultra": offers low, high` {
 		t.Fatalf("runs %s, efforts %s, error %q", got, runEfforts(t, e, task), runs[0].Error)
+	}
+}
+
+// An acp_agent agent's effort is set through the agent's thought_level option and recorded; a level
+// the agent doesn't offer fails the run, listing the levels.
+func TestEffortOnACPAgent(t *testing.T) {
+	e := setup(t)
+	e.crew.MCPBaseURL = e.api.URL
+	var rt store.Connector
+	if code := e.do("POST", "/connectors", map[string]any{"name": "Fake agent", "type": "acp_agent", "config": map[string]any{
+		"preset": "custom", "command": os.Args[0], "env": map[string]any{"CUEFLOW_FAKE_ACP": "1"}, "timeout_minutes": 1,
+	}}, &rt); code != 201 {
+		t.Fatalf("create runtime connector: %d", code)
+	}
+	run := func(effort string) (store.Task, *store.AgentRun) {
+		t.Helper()
+		var agent store.Agent
+		if code := e.do("POST", "/agents", map[string]any{"name": "Remote " + effort, "capabilities": []string{"post_deliverables"},
+			"runtime_connector_id": rt.ID, "effort": effort}, &agent); code != 201 {
+			t.Fatalf("create agent: %d", code)
+		}
+		task := newTask(t, e, "Effort "+effort, &agent)
+		e.crew.RunPending(context.Background(), 3)
+		runs, _ := e.store.ListAgentRuns(context.Background(), task.ID)
+		if len(runs) != 1 {
+			t.Fatalf("runs: %d", len(runs))
+		}
+		return task, runs[0]
+	}
+	if task, r := run("high"); r.Effort != "high" || r.Model != "fake-acp-agent 1.0" || status(t, e, task) != store.TaskReview {
+		t.Fatalf("high: run effort %q model %q, task %s (%s)", r.Effort, r.Model, status(t, e, task), r.Error)
+	}
+	if _, r := run(""); r.Effort != "" || r.Outcome != "complete" {
+		t.Fatalf("blank: run effort %q, outcome %s (%s)", r.Effort, r.Outcome, r.Error)
+	}
+	if _, r := run("max"); r.Effort != "" || r.Outcome != "error" || !strings.Contains(r.Error, `effort "max" is not offered by this agent for this model; available: low, high`) {
+		t.Fatalf("max: run effort %q, outcome %s, error %q", r.Effort, r.Outcome, r.Error)
 	}
 }

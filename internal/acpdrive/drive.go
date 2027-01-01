@@ -71,9 +71,13 @@ type Params struct {
 	// Model, when set, is selected through the agent's "model" session option (by id or name,
 	// case-insensitive). The run fails, listing what is available, if the agent offers no such model.
 	Model string
+	// Effort, when set, is selected through the agent's "thought_level" session option, after the
+	// model (the levels depend on it), by value or name, case-insensitive. The run fails, listing the
+	// levels, if the agent offers no such level or no such option.
+	Effort string
 }
 
-// modelChoice is one selectable value of an agent's model option.
+// modelChoice is one selectable value of an agent's select option (model, effort).
 type modelChoice struct{ value, name string }
 
 // modelOption finds the agent's model selector in a new session: the select option of category
@@ -88,22 +92,49 @@ func modelOption(opts []acp.SessionConfigOption) (id string, choices []modelChoi
 		if !isModel {
 			continue
 		}
-		add := func(list []acp.SessionConfigSelectOption) {
-			for _, c := range list {
-				choices = append(choices, modelChoice{value: string(c.Value), name: c.Name})
-			}
-		}
-		if s.Options.Ungrouped != nil {
-			add(*s.Options.Ungrouped)
-		}
-		if s.Options.Grouped != nil {
-			for _, g := range *s.Options.Grouped {
-				add(g.Options)
-			}
-		}
-		return string(s.Id), choices, true
+		return string(s.Id), selectChoices(s), true
 	}
 	return "", nil, false
+}
+
+// effortOption finds the agent's effort selector: the select option of category "thought_level" (by
+// category only: the ids differ between agents), its values and its current value.
+func effortOption(opts []acp.SessionConfigOption) (id string, choices []modelChoice, current string, ok bool) {
+	for _, o := range opts {
+		s := o.Select
+		if s == nil || s.Category == nil || *s.Category != acp.SessionConfigOptionCategoryThoughtLevel {
+			continue
+		}
+		return string(s.Id), selectChoices(s), string(s.CurrentValue), true
+	}
+	return "", nil, "", false
+}
+
+// selectChoices lists a select option's values, grouped or not.
+func selectChoices(s *acp.SessionConfigOptionSelect) []modelChoice {
+	var choices []modelChoice
+	add := func(list []acp.SessionConfigSelectOption) {
+		for _, c := range list {
+			choices = append(choices, modelChoice{value: string(c.Value), name: c.Name})
+		}
+	}
+	if s.Options.Ungrouped != nil {
+		add(*s.Options.Ungrouped)
+	}
+	if s.Options.Grouped != nil {
+		for _, g := range *s.Options.Grouped {
+			add(g.Options)
+		}
+	}
+	return choices
+}
+
+func choiceValues(choices []modelChoice) string {
+	values := make([]string, 0, len(choices))
+	for _, c := range choices {
+		values = append(values, c.value)
+	}
+	return strings.Join(values, ", ")
 }
 
 // pickModel resolves what the user typed to one of the agent's model values.
@@ -121,22 +152,41 @@ func pickModel(choices []modelChoice, want string) (string, bool) {
 	return "", false
 }
 
-func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.NewSessionResponse, want string) error {
+// selectModel sets the model and returns the session's options after it, which can differ by model.
+func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.NewSessionResponse, want string) ([]acp.SessionConfigOption, error) {
 	id, choices, ok := modelOption(sess.ConfigOptions)
 	if !ok {
-		return fmt.Errorf("this agent does not let clients choose a model; leave Model blank")
+		return nil, fmt.Errorf("this agent does not let clients choose a model; leave Model blank")
 	}
 	value, found := pickModel(choices, want)
 	if !found {
-		names := make([]string, 0, len(choices))
-		for _, c := range choices {
-			names = append(names, c.value)
-		}
-		return fmt.Errorf("model %q is not offered by this agent; available: %s", want, strings.Join(names, ", "))
+		return nil, fmt.Errorf("model %q is not offered by this agent; available: %s", want, choiceValues(choices))
 	}
-	_, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
+	resp, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
 		ConfigId: acp.SessionConfigId(id), SessionId: sess.SessionId, Value: acp.SessionConfigValueId(value)}})
-	return err
+	return resp.ConfigOptions, err
+}
+
+// selectEffort sets the effort among the session's options opts and returns the level the agent
+// confirmed (its current value after the set, else the value set). It never picks another level.
+func selectEffort(ctx context.Context, conn *acp.ClientSideConnection, session acp.SessionId, opts []acp.SessionConfigOption, want string) (string, error) {
+	id, choices, _, ok := effortOption(opts)
+	if !ok {
+		return "", fmt.Errorf("this agent offers no effort setting for this model; leave Effort blank")
+	}
+	value, found := pickModel(choices, want)
+	if !found {
+		return "", fmt.Errorf("effort %q is not offered by this agent for this model; available: %s", want, choiceValues(choices))
+	}
+	resp, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
+		ConfigId: acp.SessionConfigId(id), SessionId: session, Value: acp.SessionConfigValueId(value)}})
+	if err != nil {
+		return "", err
+	}
+	if _, _, current, ok := effortOption(resp.ConfigOptions); ok && current != "" {
+		return current, nil
+	}
+	return value, nil
 }
 
 // askModes are the session modes in which an agent asks its client before it acts, best first, for a
@@ -218,6 +268,8 @@ type Result struct {
 	Canceled bool
 	// Killed means the prompt failed because a signal from outside ended the agent process.
 	Killed bool
+	// Effort is the level the agent confirmed for Params.Effort; "" when none was set.
+	Effort string
 }
 
 // Run drives the agent to completion, cancellation or timeout. It always returns a Result.
@@ -290,9 +342,21 @@ func Run(ctx context.Context, p Params) Result {
 		return res
 	}
 	client.setSession(string(sess.SessionId))
+	opts := sess.ConfigOptions
 	if m := strings.TrimSpace(p.Model); m != "" {
-		if err := selectModel(runCtx, proc.Conn, sess, m); err != nil {
+		updated, err := selectModel(runCtx, proc.Conn, sess, m)
+		if err != nil {
 			fail("select model", err)
+			return res
+		}
+		if len(updated) > 0 {
+			opts = updated
+		}
+	}
+	// The levels are those of the model just set.
+	if e := strings.TrimSpace(p.Effort); e != "" {
+		if res.Effort, err = selectEffort(runCtx, proc.Conn, sess.SessionId, opts, e); err != nil {
+			fail("select effort", err)
 			return res
 		}
 	}

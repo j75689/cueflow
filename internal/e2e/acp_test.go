@@ -77,7 +77,11 @@ func (a *fakeAgent) NewSession(_ context.Context, p acp.NewSessionRequest) (acp.
 	a.mu.Lock()
 	a.mcpURL = p.McpServers[0].Http.Url
 	a.mu.Unlock()
-	return acp.NewSessionResponse{SessionId: "fake-session"}, nil
+	// Effort levels, set only for an agent with an effort (#206).
+	cat := acp.SessionConfigOptionCategoryThoughtLevel
+	levels := acp.SessionConfigSelectOptionsUngrouped{{Value: "low", Name: "Low"}, {Value: "high", Name: "High"}}
+	return acp.NewSessionResponse{SessionId: "fake-session", ConfigOptions: []acp.SessionConfigOption{{Select: &acp.SessionConfigOptionSelect{
+		Type: "select", Id: "reasoning", Name: "Effort", Category: &cat, CurrentValue: "low", Options: acp.SessionConfigSelectOptions{Ungrouped: &levels}}}}}, nil
 }
 
 func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {

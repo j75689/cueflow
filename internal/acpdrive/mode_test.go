@@ -17,6 +17,12 @@ import (
 // The test binary doubles as an ACP agent that, like claude-agent-acp 0.120, starts in a mode that
 // runs tools without asking. FAKE_MODE_AGENT says how it offers its modes.
 func TestMain(m *testing.M) {
+	if how := os.Getenv("FAKE_EFFORT_AGENT"); how != "" {
+		a := &effortAgent{how: how}
+		a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
+		<-a.conn.Done()
+		os.Exit(0)
+	}
 	if how := os.Getenv("FAKE_MODE_AGENT"); how != "" {
 		a := &modeAgent{how: how, mode: "auto"}
 		a.conn = acp.NewAgentSideConnection(a, os.Stdout, os.Stdin)
