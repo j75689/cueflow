@@ -67,11 +67,15 @@ type Agent struct {
 	// provider error, a lost runner, an interrupted server) start again on their own after a backoff,
 	// instead of waiting for a human; 0 = off, at most 10. Not for external (self-driven) runtimes,
 	// whose agents report their own runs.
-	AutoRecover int        `json:"auto_recover"`
-	IsActive    bool       `json:"is_active"`
-	Stats       AgentStats `json:"stats"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	AutoRecover int `json:"auto_recover"`
+	// Effort is the thinking effort the agent asks for (lowercase, provider-defined: low, medium, high,
+	// xhigh, max, ...); "" = the connector's setting, else the provider's or CLI's default. Not used by
+	// external (self-driven) runtimes.
+	Effort    string     `json:"effort"`
+	IsActive  bool       `json:"is_active"`
+	Stats     AgentStats `json:"stats"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 }
 
 func (a *Agent) Has(capability string) bool {
@@ -84,6 +88,9 @@ func (a *Agent) Has(capability string) bool {
 }
 
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
+
+// effortRe is the shape of an agent's effort; the levels themselves are the provider's.
+var effortRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // ValidCapability is injected by package crew (which owns the tool catalog).
 var ValidCapability = func(string) bool { return true }
@@ -154,6 +161,10 @@ func (a *Agent) Normalize() error {
 		a.MaxTurns = 40
 	}
 	a.AutoRecover = min(max(a.AutoRecover, 0), 10)
+	a.Effort = strings.ToLower(strings.TrimSpace(a.Effort))
+	if a.Effort != "" && !effortRe.MatchString(a.Effort) {
+		return Invalid("effort may only contain up to 32 lowercase letters, digits, dashes and underscores")
+	}
 	if a.SourceConnectorIDs == nil {
 		a.SourceConnectorIDs = []uuid.UUID{}
 	}
@@ -655,9 +666,12 @@ type AgentRun struct {
 	// ConnectorID is the LLM connector (built-in runtime) or the ACP runtime connector used.
 	ConnectorID *uuid.UUID `json:"connector_id"`
 	Model       string     `json:"model"`
-	Runtime     string     `json:"runtime"` // builtin | acp
-	StartedAt   time.Time  `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at"`
+	// Effort is the thinking effort the run used: the level resolved for a built-in run, or the one the
+	// ACP agent confirmed; "" = none set, or not confirmed (a runner from before effort support).
+	Effort     string     `json:"effort"`
+	Runtime    string     `json:"runtime"` // builtin | acp
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at"`
 }
 
 type Schedule struct {
