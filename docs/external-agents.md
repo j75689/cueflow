@@ -62,6 +62,10 @@ agent confirmed "low""). Blank sets nothing. The run records the level the agent
 `efforts` pin wins ([runner-image.md](runner-image.md)); a runner from before effort support ignores it (see
 [agentic-flow.md](agentic-flow.md#65-effort)).
 
+Claude Code's own `CLAUDE_CODE_EFFORT_LEVEL` would win over that level without the run showing it, so an agent with an
+effort doesn't get the variable, whether it comes from the machine, the connector or `runner.json`; with a blank effort
+it is passed on. CueFlow can't see it in the `env` block of Claude Code's `settings.json`: remove it there.
+
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a
 runner, inherits the host's environment without CueFlow's own settings: every `CUEFLOW_*` and `DATABASE_*`
 variable is left out, which covers the secret key, the database URLs, the admin and MCP tokens and their

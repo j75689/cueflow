@@ -276,6 +276,10 @@ type Result struct {
 	Effort string
 }
 
+// claudeEffortEnv is Claude Code's effort variable. It wins over the level set on the session, while
+// claude-agent-acp still confirms the one set, so a run with an effort doesn't pass it on.
+const claudeEffortEnv = "CLAUDE_CODE_EFFORT_LEVEL"
+
 // Run drives the agent to completion, cancellation or timeout. It always returns a Result.
 func Run(ctx context.Context, p Params) Result {
 	var res Result
@@ -292,6 +296,10 @@ func Run(ctx context.Context, p Params) Result {
 	timeout := p.Launch.Timeout
 	if timeout <= 0 {
 		timeout = 20 * time.Minute
+	}
+	effort := strings.TrimSpace(p.Effort)
+	if effort != "" {
+		p.Launch.Unset = append(slices.Clone(p.Launch.Unset), claudeEffortEnv)
 	}
 	client := &client{sink: p.Sink, allowWeb: p.AllowWeb, allowHost: p.AllowHost}
 	proc, err := acpx.Start(p.Launch, dir, client)
@@ -358,8 +366,8 @@ func Run(ctx context.Context, p Params) Result {
 		}
 	}
 	// The levels are those of the model just set.
-	if e := strings.TrimSpace(p.Effort); e != "" {
-		if res.Effort, err = selectEffort(runCtx, proc.Conn, sess.SessionId, opts, e); err != nil {
+	if effort != "" {
+		if res.Effort, err = selectEffort(runCtx, proc.Conn, sess.SessionId, opts, effort); err != nil {
 			fail("select effort", err)
 			return res
 		}

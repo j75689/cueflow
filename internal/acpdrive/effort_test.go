@@ -17,7 +17,7 @@ import (
 
 // effortAgent offers a model, a mode and, like claude-agent-acp, effort levels that depend on the
 // model: "opus" has low to max, "haiku" none. A new session starts on sonnet (low, medium, high).
-// Its answer lists the options set, in order. FAKE_EFFORT_AGENT="quiet" answers a set with no
+// Its answer lists the options set, in order, and Claude Code's effort variable if it has one. FAKE_EFFORT_AGENT="quiet" answers a set with no
 // options, so the value set is all there is to confirm. "clamp" confirms low whatever is set.
 type effortAgent struct {
 	acp.Agent
@@ -96,6 +96,9 @@ func (a *effortAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prom
 	a.mu.Lock()
 	said := strings.Join(a.set, " ")
 	a.mu.Unlock()
+	if v, ok := os.LookupEnv(claudeEffortEnv); ok {
+		said += " env=" + v
+	}
 	_ = a.conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: p.SessionId, Update: acp.SessionUpdate{
 		AgentMessageChunk: &acp.SessionUpdateAgentMessageChunk{Content: acp.TextBlock(said)}}})
 	return acp.PromptResponse{StopReason: acp.StopReasonEndTurn}, nil
@@ -108,9 +111,12 @@ func (a *effortAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prom
 func TestRunSelectsTheEffort(t *testing.T) {
 	for _, c := range []struct {
 		name, how, model, effort string
+		env                      []string
 		set, confirmed, err      string
 	}{
 		{name: "blank", model: "opus", set: "model=opus mode=default"},
+		{name: "blank keeps Claude Code's own variable", env: []string{claudeEffortEnv + "=high"}, set: "mode=default env=high"},
+		{name: "an effort drops it", effort: "low", env: []string{claudeEffortEnv + "=high"}, set: "effort=low mode=default", confirmed: "low"},
 		{name: "blank on a model without levels", model: "haiku", set: "model=haiku mode=default"},
 		{name: "a level of the model set", model: "opus", effort: "max", set: "model=opus effort=max mode=default", confirmed: "max"},
 		{name: "any case", model: "opus", effort: "XHigh", set: "model=opus effort=xhigh mode=default", confirmed: "xhigh"},
@@ -125,7 +131,7 @@ func TestRunSelectsTheEffort(t *testing.T) {
 			t.Parallel()
 			res := Run(context.Background(), Params{Prompt: "go", Sink: discard{}, Dir: t.TempDir(), MCPURL: "http://127.0.0.1:1/mcp",
 				Model: c.model, Effort: c.effort,
-				Launch: connector.RuntimeLaunch{Command: os.Args[0], Env: []string{"FAKE_EFFORT_AGENT=" + cmpOr(c.how, "yes")}, Timeout: 30 * time.Second}})
+				Launch: connector.RuntimeLaunch{Command: os.Args[0], Env: append(c.env, "FAKE_EFFORT_AGENT="+cmpOr(c.how, "yes")), Timeout: 30 * time.Second}})
 			if c.err != "" {
 				if res.Err == nil || !strings.Contains(res.Err.Error(), c.err) || res.FinalText != "" || res.Effort != "" {
 					t.Fatalf("want a failure with %q before the prompt, got err=%v text=%q effort=%q", c.err, res.Err, res.FinalText, res.Effort)

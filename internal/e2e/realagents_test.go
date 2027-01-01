@@ -462,6 +462,8 @@ func TestRealAgentsSendTheEffort(t *testing.T) {
 		}
 		t.Run(a.name, func(t *testing.T) {
 			a.need(t)
+			// Claude Code's own variable on the machine must not win over the agent's effort.
+			t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "high")
 			// Two levels, as either one may be the model's default.
 			for _, c := range []struct {
 				effort string
