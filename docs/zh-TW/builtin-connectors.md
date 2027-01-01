@@ -26,6 +26,27 @@ CueFlow 對外的一切都是 connector：發布器、資料來源、搜尋引�
 
 在 UI 填的憑證會依 connector 分別加密保存（AES-256-GCM，綁定 connector 那一列資料），優先於伺服器環境變數。Docker 想改用環境變數或憑證檔，見 `deploy/.env.example` 與 `deploy/docker-compose.yml` 裡註解掉的 `volumes:` 範例。
 
+## OpenAI connector 的 API 欄位
+
+`openai` connector 的 **API** 欄位（connector 設定裡的 `api`，預設 `auto`，空白視為 `auto`）決定呼叫哪個端點：
+
+| 值 | 呼叫 | 時機 |
+|---|---|---|
+| `auto` | `/responses` 或 `/chat/completions` | provider 為 `openai`，以及 `azure` 且 API version 空白（v1 端點）時用 `/responses`；Azure 有填 API version、OpenRouter、DeepSeek、Ollama、vLLM、LocalAI 與 `openai_compatible` 用 `/chat/completions` |
+| `chat` | `/chat/completions` | 一律 |
+| `responses` | `/responses` | 一律。Azure 有填 API version 時會被拒絕：請清空版本 |
+
+`gemini_vertex` 一律用 Chat Completions。其他的值都會被拒絕（`"API" must be one of auto, chat, responses`）。這個值存在 connector 的設定裡，不需要 migration。
+
+想在相容服務上使用 Responses API，把 **API** 設為 `responses`；該服務必須實作 `/responses`。
+
+**升級：**這個欄位出現之前存下的 connector 沒有 `api`，等同 `auto`。升級後，既有的 `openai` connector，以及 API version 空白的 Azure connector，會改呼叫 `/responses`，不再是 `/chat/completions`。想維持舊的行為，把 **API** 設為 `chat`，例如你用 provider `openai` 設定、但沒有 `/responses` 的閘道或代理。升級後請跑一次 **Test**：它現在在兩種 API 上都會帶一個工具和 connector 的 Effort，沒有 `/responses` 的閘道會在這裡失敗，而不是等到第一次 run。
+
+疑難排解：
+
+- 用 provider `openai` 設定的閘道，Test 或 run 出現 `llm: HTTP <status>` 錯誤：確認它有實作 `/responses`；沒有的話，把 **API** 設為 `chat`。
+- Azure：`the Responses API needs Azure's v1 endpoint: clear the API version` 會讓 Test 失敗，connector 仍可儲存。請使用 `https://<resource>.openai.azure.com/openai/v1` 這個 base URL 並讓 API version 留空，或在舊版端點上把 **API** 設為 `chat`（或 `auto`）。
+
 ## MCP 伺服器的標頭
 
 **MCP server** connector（`mcp_server`）走 Streamable HTTP 或 SSE 時，每個請求都會帶上下列標頭；stdio 不送標頭。
