@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -222,6 +224,7 @@ type updateBox struct {
 	out                *syncBuffer
 	loopDone           chan error
 	cfgPath, statePath string
+	args               []string // of `runner run`
 }
 
 func newUpdateBox(t *testing.T, version, mode string, srv *updateServer) *updateBox {
@@ -249,7 +252,7 @@ func newUpdateBox(t *testing.T, version, mode string, srv *updateServer) *update
 func (b *updateBox) restart() {
 	b.claims, b.stopClaims = context.WithCancel(context.Background())
 	b.r = New(b.cfg, slog.New(slog.DiscardHandler))
-	b.u = newUpdater(b.r, b.cfgPath, b.exe, b.stopClaims)
+	b.u = newUpdater(b.r, b.args, b.cfgPath, b.exe, b.stopClaims)
 }
 
 // loop runs the runner's loop until it is stopped; the test's end stops it.
@@ -383,7 +386,7 @@ func TestUpdateSwapFailureKeepsClaiming(t *testing.T) {
 	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}, jobs: []runnerapi.Job{{ID: "job-a"}}}
 	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
 	passes := &claimPasses{}
-	b.u = newUpdater(b.r, b.cfgPath, b.exe, passes.stop)
+	b.u = newUpdater(b.r, b.args, b.cfgPath, b.exe, passes.stop)
 	jobs, cancelJobs := context.WithCancel(context.Background())
 	var served error
 	done := make(chan struct{})
@@ -429,7 +432,7 @@ func TestUpdateSignalWhileDrainingDropsUpdate(t *testing.T) {
 	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
 	// Wired as run() does it.
 	passes := &claimPasses{}
-	b.u = newUpdater(b.r, b.cfgPath, b.exe, passes.stop)
+	b.u = newUpdater(b.r, b.args, b.cfgPath, b.exe, passes.stop)
 	jobs, cancelJobs := context.WithCancel(context.Background())
 	sigs := make(chan os.Signal, 2)
 	signalDone := make(chan struct{})
@@ -908,8 +911,8 @@ func TestUpdateRolledBackOnThirdStart(t *testing.T) {
 	srv := &updateServer{}
 	b := newUpdateBox(t, "9.9.9", updateBinary, srv)
 	b.swapped(t, "9.9.9", 2)
-	if err := b.u.start(); !errors.Is(err, errExecStub) {
-		t.Fatalf("start: %v, want the rollback's exec", err)
+	if _, err := countStart(b.statePath, b.exe, "9.9.9", slog.New(slog.DiscardHandler)); !errors.Is(err, errExecStub) {
+		t.Fatalf("countStart: %v, want the rollback's exec", err)
 	}
 	c := <-b.execs
 	if c.exe != "old binary" || c.rec.Phase != phaseRolledBack || !strings.Contains(c.rec.Error, "started 3 times") {
@@ -965,5 +968,209 @@ func TestSumFor(t *testing.T) {
 	}
 	if _, err := sumFor(sums, "cueflow-linux"); err == nil {
 		t.Error("a missing file was found")
+	}
+}
+
+// stubExecutable makes path the runner's executable.
+func stubExecutable(t *testing.T, path string) {
+	old := executable
+	executable = func() (string, error) { return path, nil }
+	t.Cleanup(func() { executable = old })
+}
+
+// setScript makes script, run as `cueflow version` or `cueflow runner run -check ...`, the release's binary.
+func (rel *release) setScript(script string) {
+	rel.mu.Lock()
+	defer rel.mu.Unlock()
+	rel.set([]byte("#!/bin/sh\ncase \"$1\" in\nversion) echo 'cueflow 9.9.9' ;;\n*) " + script + " ;;\nesac\n"))
+}
+
+// A new version that cannot start as this runner, here because it rejects runner.json, is never swapped in: the
+// update fails with the new binary's error before the drain, and the old binary keeps running.
+func TestUpdateCheckFails(t *testing.T) {
+	rel := newRelease(t, "9.9.9")
+	rel.setScript(`echo 'level=ERROR msg=fatal err="runner.json: unknown field \"x\""' >&2; echo >&2; exit 1`)
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	b.loop(t)
+	rep := srv.wait(t, runnerapi.UpdateFailed)
+	if want := `the new version cannot start as this runner: level=ERROR msg=fatal err="runner.json: unknown field \"x\""`; rep.Error != want {
+		t.Errorf("failed with %q, want %q", rep.Error, want)
+	}
+	if want := []string{runnerapi.UpdateDownloading, runnerapi.UpdateFailed}; !slices.Equal(srv.states(), want) {
+		t.Errorf("reports %v, want %v", srv.states(), want)
+	}
+	if got := b.file(t, "bin/cueflow"); got != "old binary" {
+		t.Errorf("executable %q, want the old binary", got)
+	}
+	if b.file(t, "bin/cueflow.new") != "" {
+		t.Error("bin/cueflow.new was left")
+	}
+	if !slices.Contains(b.record(t).Failed, "9.9.9 req-1") {
+		t.Errorf("update.json does not record the failure: %+v", b.record(t))
+	}
+	srv.keepsClaiming(t)
+}
+
+// The check runs the new binary with the runner's own arguments, its whole environment (CUEFLOW_* included) and
+// its working directory.
+func TestUpdateCheckRunsAsThisRunner(t *testing.T) {
+	rel := newRelease(t, "9.9.9")
+	out := t.TempDir()
+	rel.setScript(`printf '%s\n' "$@" >` + out + `/argv; env >` + out + `/env; pwd >` + out + `/pwd`)
+	t.Setenv("CUEFLOW_RUNNER_CONFIG", "/etc/cueflow/runner.json")
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	b.args = []string{"--config", b.cfgPath, "-concurrency", "3"}
+	b.restart()
+	b.loop(t)
+	srv.wait(t, runnerapi.UpdateDraining)
+	read := func(name string) string {
+		raw, err := os.ReadFile(filepath.Join(out, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(raw)
+	}
+	if got, want := read("argv"), "runner\nrun\n-check\n--config\n"+b.cfgPath+"\n-concurrency\n3\n"; got != want {
+		t.Errorf("the check ran with\n%s\nwant\n%s", got, want)
+	}
+	if !slices.Contains(strings.Split(read("env"), "\n"), "CUEFLOW_RUNNER_CONFIG=/etc/cueflow/runner.json") {
+		t.Error("the check did not get CUEFLOW_RUNNER_CONFIG")
+	}
+	if wd, _ := os.Getwd(); strings.TrimSpace(read("pwd")) != wd {
+		t.Errorf("the check ran in %q, want %q", read("pwd"), wd)
+	}
+}
+
+// A version from before -check passes the check: the update goes ahead as it did without one.
+func TestUpdateCheckUnknownToTarget(t *testing.T) {
+	rel := newRelease(t, "9.9.9")
+	rel.setScript(`echo 'flag provided but not defined: -check' >&2; echo 'Usage of run:' >&2; exit 2`)
+	srv := &updateServer{offer: [2]string{"9.9.9", "req-1"}}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	b.loop(t)
+	srv.wait(t, runnerapi.UpdateDraining)
+	if got := b.file(t, "bin/cueflow.new"); got != string(rel.binary) {
+		t.Errorf("cueflow.new = %q, want the release's binary", got)
+	}
+}
+
+// A swapped-in version that cannot read its config (it changed during the drain, or a runner without the check
+// updated) is counted before it reads it: its third start puts the previous binary back, and the old binary
+// reports rolled_back with the last error.
+func TestUpdateRolledBackWhenConfigFails(t *testing.T) {
+	srv := &updateServer{}
+	b := newUpdateBox(t, "1.0.0", updateBinary, srv)
+	b.swapped(t, "9.9.9", 0)
+	if err := os.WriteFile(b.cfgPath, []byte(`{"url":"https://x"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stubExecutable(t, b.exe)
+	var loadErr error
+	for start := 1; start <= 2; start++ {
+		if loadErr = run([]string{"--config", b.cfgPath}, "9.9.9"); loadErr == nil {
+			t.Fatal("the runner started with a bad config")
+		}
+		if rec := b.record(t); rec.Phase != phaseSwapped || rec.Starts != start || rec.Error != loadErr.Error() {
+			t.Fatalf("after start %d: %+v", start, rec)
+		}
+	}
+	select {
+	case c := <-b.execs:
+		t.Fatalf("rolled back before the third start: %+v", c)
+	default:
+	}
+	_ = run([]string{"--config", b.cfgPath}, "9.9.9")
+	c := <-b.execs
+	if c.exe != "old binary" || c.rec.Phase != phaseRolledBack ||
+		!strings.Contains(c.rec.Error, "started 3 times") || !strings.HasSuffix(c.rec.Error, "; last error: "+loadErr.Error()) {
+		t.Fatalf("at the rollback's exec: %+v", c)
+	}
+
+	// The old binary starts.
+	b.restart()
+	if err := b.u.start(); err != nil {
+		t.Fatal(err)
+	}
+	if rep := srv.wait(t, runnerapi.UpdateRolledBack); rep.RequestID != "req-1" || rep.Error != c.rec.Error {
+		t.Errorf("report %+v, want the error %q", rep, c.rec.Error)
+	}
+}
+
+// A new version that dies after the start is counted but before a claim is answered, on every start, is rolled
+// back on its third. The runner runs in a child process (this test binary again), which exits.
+func TestUpdateRolledBackAfterEarlyExits(t *testing.T) {
+	if dir := os.Getenv("CUEFLOW_TEST_EARLY_EXIT_DIR"); dir != "" {
+		// Any request to CueFlow, the first claim included, ends the process.
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { os.Exit(1) }))
+		cfg := filepath.Join(dir, "runner.json")
+		if err := os.WriteFile(cfg, []byte(`{"url":"`+srv.URL+`","token":"t"}`), 0o600); err != nil {
+			panic(err)
+		}
+		executable = func() (string, error) { return filepath.Join(dir, "bin", "cueflow"), nil }
+		execve = func(path string, _ []string) error {
+			fmt.Println("exec", path)
+			os.Exit(0)
+			return nil
+		}
+		err := Main([]string{"run", "--config", cfg}, "9.9.9")
+		fmt.Println("runner returned:", err)
+		os.Exit(3)
+	}
+
+	b := newUpdateBox(t, "9.9.9", updateBinary, &updateServer{})
+	b.swapped(t, "9.9.9", 0)
+	for start := 1; start <= 3; start++ {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestUpdateRolledBackAfterEarlyExits$")
+		cmd.Env = append(os.Environ(), "CUEFLOW_TEST_EARLY_EXIT_DIR="+b.dir)
+		out, err := cmd.CombinedOutput()
+		rec := b.record(t)
+		if start < 3 {
+			if cmd.ProcessState.ExitCode() != 1 || rec.Phase != phaseSwapped || rec.Starts != start || b.file(t, "bin/cueflow") != "new binary" {
+				t.Fatalf("start %d: %v, %+v\n%s", start, err, rec, out)
+			}
+			continue
+		}
+		if err != nil || !strings.Contains(string(out), "exec "+b.exe) {
+			t.Fatalf("start 3 did not run the previous binary: %v\n%s", err, out)
+		}
+		if b.file(t, "bin/cueflow") != "old binary" || rec.Phase != phaseRolledBack || !strings.Contains(rec.Error, "started 3 times") {
+			t.Fatalf("after start 3: executable %q, %+v", b.file(t, "bin/cueflow"), rec)
+		}
+	}
+}
+
+// runner run -check reads the flags and config and exits: it leaves update.json alone, even one that waits for
+// this version, and sends nothing to CueFlow.
+func TestRunCheck(t *testing.T) {
+	var requests atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { requests.Add(1) }))
+	t.Cleanup(ts.Close)
+	b := newUpdateBox(t, "9.9.9", updateBinary, &updateServer{})
+	b.swapped(t, "9.9.9", 0)
+	stubExecutable(t, b.exe)
+	state := b.file(t, "update.json")
+	for _, c := range []struct {
+		name, cfg string
+		ok        bool
+	}{
+		{"good config", `{"url":"` + ts.URL + `","token":"t"}`, true},
+		{"bad config", `{"url":"` + ts.URL + `"}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if err := os.WriteFile(b.cfgPath, []byte(c.cfg), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := run([]string{"-check", "--config", b.cfgPath}, "9.9.9"); (err == nil) != c.ok {
+				t.Errorf("run -check: %v", err)
+			}
+			if b.file(t, "update.json") != state || b.file(t, "bin/cueflow") != "new binary" {
+				t.Errorf("update.json became %s, executable %q", b.file(t, "update.json"), b.file(t, "bin/cueflow"))
+			}
+			if n := requests.Load(); n != 0 {
+				t.Errorf("%d requests to CueFlow", n)
+			}
+		})
 	}
 }
