@@ -3,12 +3,59 @@ package e2e
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/google/uuid"
 
+	"github.com/j75689/cueflow/internal/connector"
+	"github.com/j75689/cueflow/internal/llm"
 	"github.com/j75689/cueflow/internal/store"
 )
+
+// effortLLM is the script model with an effort setting of its own, like anthropic's or openai's.
+type effortLLM struct {
+	scriptLLM
+	effort string
+}
+
+func (m effortLLM) Effort() string { return m.effort }
+
+func init() {
+	connector.Register(connector.Spec{Type: "effort_llm", Kind: connector.KindLLM, Name: "Effort LLM",
+		Fields: []connector.Field{{Key: "effort", Label: "Effort", Type: connector.FieldString}}},
+		func(cfg connector.Config, _ connector.Env) (connector.Instance, error) {
+			return effortLLM{effort: cfg.String("effort")}, nil
+		})
+}
+
+// useEffortLLM points the agents at a new effort_llm connector whose own effort is connEffort.
+func useEffortLLM(t *testing.T, e *env, connEffort string, agents ...*store.Agent) {
+	t.Helper()
+	conn, err := e.store.CreateConnector(context.Background(), "Effort LLM", "effort_llm", true, map[string]any{"effort": connEffort})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range agents {
+		if code := e.do("PATCH", "/agents/"+a.ID.String(), map[string]any{"llm_connector_id": conn.ID}, nil); code != 200 {
+			t.Fatalf("llm_connector_id: %d", code)
+		}
+	}
+}
+
+func runEfforts(t *testing.T, e *env, task store.Task) string {
+	t.Helper()
+	runs, err := e.store.ListAgentRuns(context.Background(), task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := ""
+	for _, r := range runs {
+		out += "[" + r.Effort + "]"
+	}
+	return out
+}
 
 // An agent's effort (#206) is stored lowercased, blank by default, and a run records the effort it used.
 func TestEffortInTheStore(t *testing.T) {
@@ -76,5 +123,75 @@ func TestEffortInTheAPI(t *testing.T) {
 	}
 	if code := e.do("POST", "/agents", map[string]any{"name": "Fast", "effort": "low"}, &a); code != 201 || a.Effort != "low" {
 		t.Fatalf("create: %d %q", code, a.Effort)
+	}
+}
+
+// Two agents on one connector run with different efforts: each model call carries the agent's, and
+// the run records the effort used (the agent's, else the connector's).
+func TestEffortPerAgentOnOneConnector(t *testing.T) {
+	e, team := crewSetup(t)
+	writer, editor := team["writer"], team["editor"]
+	useEffortLLM(t, e, "medium", writer, editor)
+	if code := e.do("PATCH", "/agents/"+writer.ID.String(), map[string]any{"effort": "low"}, nil); code != 200 {
+		t.Fatalf("effort: %d", code)
+	}
+	var mu sync.Mutex
+	sent := map[string]string{}
+	setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+		mu.Lock()
+		sent[whoAmI(req.System)] = req.Effort
+		mu.Unlock()
+		return calls("complete_task", map[string]any{"summary": "Done."})
+	})
+	wTask, eTask := newTask(t, e, "Write", writer), newTask(t, e, "Edit", editor)
+	runAll(e)
+	if sent["writer"] != "low" || sent["editor"] != "" {
+		t.Fatalf("efforts sent: %v", sent)
+	}
+	if got := runEfforts(t, e, wTask); got != "[low]" {
+		t.Fatalf("writer runs: %s", got)
+	}
+	if got := runEfforts(t, e, eTask); got != "[medium]" {
+		t.Fatalf("editor runs (the connector's effort): %s", got)
+	}
+}
+
+// Blank everywhere sends no effort and records none.
+func TestEffortBlank(t *testing.T) {
+	e, team := crewSetup(t)
+	writer := team["writer"]
+	useEffortLLM(t, e, "", writer)
+	var got []string
+	setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+		got = append(got, req.Effort)
+		return calls("complete_task", map[string]any{"summary": "Done."})
+	})
+	task := newTask(t, e, "Write", writer)
+	runAll(e)
+	if len(got) != 1 || got[0] != "" || runEfforts(t, e, task) != "[]" {
+		t.Fatalf("sent %q, runs %s", got, runEfforts(t, e, task))
+	}
+}
+
+// A level the connector knows it doesn't have fails the run at once: no auto-recover retry, and the
+// run records no effort.
+func TestEffortUnsupportedFailsWithoutRetry(t *testing.T) {
+	e, team := crewSetup(t)
+	writer := team["writer"]
+	useEffortLLM(t, e, "high", writer)
+	setAutoRecover(t, e, writer, 3)
+	e.do("PATCH", "/agents/"+writer.ID.String(), map[string]any{"effort": "ultra"}, nil)
+	setFail(t, func(req llm.Request) error {
+		return fmt.Errorf("fake: %w %q: offers low, high", llm.ErrUnsupportedEffort, req.Effort)
+	})
+	setScript(t, func(t *testing.T, req llm.Request) llm.Message {
+		t.Error("the model was called")
+		return llm.Message{}
+	})
+	task := newTask(t, e, "Write", writer)
+	runAll(e)
+	runs, _ := e.store.ListAgentRuns(context.Background(), task.ID)
+	if got := outcomes(t, e, task); got != "error" || runEfforts(t, e, task) != "[]" || runs[0].Error != `fake: unsupported effort "ultra": offers low, high` {
+		t.Fatalf("runs %s, efforts %s, error %q", got, runEfforts(t, e, task), runs[0].Error)
 	}
 }

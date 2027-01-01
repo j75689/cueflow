@@ -374,3 +374,52 @@ func TestStreamEdgeCases(t *testing.T) {
 		t.Errorf("choice-less stream: %v", err)
 	}
 }
+
+// reasoning_effort is the agent's effort, else the connector's, else not sent at all. A server that
+// refuses it fails the call: the request isn't retried without it.
+func TestReasoningEffort(t *testing.T) {
+	var bodies []map[string]any
+	refuse := false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		if refuse {
+			http.Error(w, `{"error":{"message":"Unrecognized request argument supplied: reasoning_effort"}}`, http.StatusBadRequest)
+			return
+		}
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	sent := func(cfgEffort, reqEffort string) (any, bool, error) {
+		t.Helper()
+		cfg := connector.Config{"provider": "openai_compatible", "base_url": srv.URL, "model": "m"}
+		if cfgEffort != "" {
+			cfg["effort"] = cfgEffort
+		}
+		inst, err := connector.Build("openai", cfg, connector.Env{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e := inst.(llm.Efforter).Effort(); e != cfgEffort {
+			t.Fatalf("connector effort %q, want %q", e, cfgEffort)
+		}
+		bodies = nil
+		_, err = inst.(connector.LLM).Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}, Effort: reqEffort})
+		v, ok := bodies[len(bodies)-1]["reasoning_effort"]
+		return v, ok, err
+	}
+	if v, ok, err := sent("", ""); ok || err != nil {
+		t.Fatalf("blank: reasoning_effort %v sent (%v)", v, err)
+	}
+	if v, _, err := sent("medium", ""); v != "medium" || err != nil {
+		t.Fatalf("connector only: %v %v", v, err)
+	}
+	if v, _, err := sent("medium", "high"); v != "high" || err != nil {
+		t.Fatalf("agent over connector: %v %v", v, err)
+	}
+	refuse = true
+	if _, _, err := sent("", "xhigh"); err == nil || !strings.Contains(err.Error(), "reasoning_effort") || len(bodies) != 1 {
+		t.Fatalf("refused: %v after %d requests, want the error after 1", err, len(bodies))
+	}
+}

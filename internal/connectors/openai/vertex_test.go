@@ -133,3 +133,33 @@ func TestVertexGeminiRequiresProjectAndModel(t *testing.T) {
 		t.Fatal("model is required")
 	}
 }
+
+// gemini_vertex sends reasoning_effort like the openai connector: the agent's, else its own, else none.
+func TestVertexGeminiReasoningEffort(t *testing.T) {
+	fakeADC(t, "authorized_user")
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var b map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&b)
+		bodies = append(bodies, b)
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	for _, c := range []struct{ cfg, req, want string }{{"", "", ""}, {"low", "", "low"}, {"low", "high", "high"}} {
+		cfg := connector.Config{"project_id": "p", "model": "gemini-2.5-pro", "base_url": srv.URL + "/openapi"}
+		if c.cfg != "" {
+			cfg["effort"] = c.cfg
+		}
+		inst, err := connector.Build("gemini_vertex", cfg, connector.Env{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := inst.(connector.LLM).Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}, Effort: c.req}); err != nil {
+			t.Fatal(err)
+		}
+		v, sent := bodies[len(bodies)-1]["reasoning_effort"]
+		if c.want == "" && sent || c.want != "" && v != c.want {
+			t.Fatalf("%+v: reasoning_effort %v (sent %v)", c, v, sent)
+		}
+	}
+}
