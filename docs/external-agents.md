@@ -57,8 +57,9 @@ codex-acp offer it as a select), after the model, from the levels the agent list
 permission mode. The level is matched by value, then by name, in any case. A level the agent doesn't offer fails the run
 and lists the available ones ("effort "max" is not offered by this agent for this model; available: low, medium,
 high"); an agent or model without the option fails with "this agent offers no effort setting for this model; leave
-Effort blank". Blank sets nothing. The run records the level the agent confirmed. On a runner, the runner's `efforts`
-pin wins ([runner-image.md](runner-image.md)); a runner from before effort support ignores it (see
+Effort blank". An agent that confirms another level than the one set fails the run too ("effort "high" was set but the
+agent confirmed "low""). Blank sets nothing. The run records the level the agent confirmed. On a runner, the runner's
+`efforts` pin wins ([runner-image.md](runner-image.md)); a runner from before effort support ignores it (see
 [agentic-flow.md](agentic-flow.md#65-effort)).
 
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a

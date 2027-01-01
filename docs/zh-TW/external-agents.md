@@ -28,7 +28,7 @@ Docker 要用 `agents` 映像（[docker.md](docker.md#映像版本)）；Cloud R
 these name prefixes: Notes (notes__); to find them, search the prefix.」前綴的規則見
 [agentic-flow.md](agentic-flow.md#11b-外部工具mcp-server)。
 
-**Effort。** agent 的 *Effort* 透過 ACP 類別為 `thought_level` 的 session 選項設定（claude-agent-acp 與 codex-acp 都以 select 提供），順序是選好模型之後、依模型設定後 agent 列出的等級，再設定權限模式。等級先比對值、再比對名稱，不分大小寫。agent 沒提供的等級會讓 run 失敗並列出可用的等級（「effort "max" is not offered by this agent for this model; available: low, medium, high」）；agent 或模型沒有這個選項時，以「this agent offers no effort setting for this model; leave Effort blank」失敗。留空則不設定。run 會記錄 agent 確認的等級。在 Runner 上，runner 的 `efforts` 釘住值優先（[runner-image.md](runner-image.md)）；這版之前的 runner 會忽略它（見 [agentic-flow.md](agentic-flow.md#65-effort)）。
+**Effort。** agent 的 *Effort* 透過 ACP 類別為 `thought_level` 的 session 選項設定（claude-agent-acp 與 codex-acp 都以 select 提供），順序是選好模型之後、依模型設定後 agent 列出的等級，再設定權限模式。等級先比對值、再比對名稱，不分大小寫。agent 沒提供的等級會讓 run 失敗並列出可用的等級（「effort "max" is not offered by this agent for this model; available: low, medium, high」）；agent 或模型沒有這個選項時，以「this agent offers no effort setting for this model; leave Effort blank」失敗。agent 確認的等級和設定的不同時，run 也會失敗（「effort "high" was set but the agent confirmed "low"」）。留空則不設定。run 會記錄 agent 確認的等級。在 Runner 上，runner 的 `efforts` 釘住值優先（[runner-image.md](runner-image.md)）；這版之前的 runner 會忽略它（見 [agentic-flow.md](agentic-flow.md#65-effort)）。
 
 **環境變數。** 外部 agent 與 stdio MCP 伺服器（`mcp_server` connector），不論在 CueFlow 主機或 Runner 上，
 繼承的都是主機的環境變數扣掉 CueFlow 自己的設定：所有 `CUEFLOW_*` 與 `DATABASE_*` 變數都不會傳入，包括金鑰、

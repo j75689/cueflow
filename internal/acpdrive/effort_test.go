@@ -18,7 +18,7 @@ import (
 // effortAgent offers a model, a mode and, like claude-agent-acp, effort levels that depend on the
 // model: "opus" has low to max, "haiku" none. A new session starts on sonnet (low, medium, high).
 // Its answer lists the options set, in order. FAKE_EFFORT_AGENT="quiet" answers a set with no
-// options, so the value set is all there is to confirm.
+// options, so the value set is all there is to confirm. "clamp" confirms low whatever is set.
 type effortAgent struct {
 	acp.Agent
 	conn *acp.AgentSideConnection
@@ -86,6 +86,9 @@ func (a *effortAgent) SetSessionConfigOption(_ context.Context, p acp.SetSession
 			effort = v
 		}
 	}
+	if a.how == "clamp" && effort != "" {
+		effort = "low"
+	}
 	return acp.SetSessionConfigOptionResponse{ConfigOptions: effortOptions(model, effort)}, nil
 }
 
@@ -100,7 +103,8 @@ func (a *effortAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prom
 
 // The effort is set after the model, from the levels of that model, and before the mode that asks
 // (the last step). Blank sets nothing. A level the model doesn't offer, or a model with no levels,
-// fails before the prompt, and no other level is set instead.
+// fails before the prompt, and no other level is set instead. So does an agent that confirms another
+// level than the one set.
 func TestRunSelectsTheEffort(t *testing.T) {
 	for _, c := range []struct {
 		name, how, model, effort string
@@ -114,6 +118,7 @@ func TestRunSelectsTheEffort(t *testing.T) {
 		// A model set that answers no options leaves the session's levels, and the value set is the one confirmed.
 		{name: "confirmed by the value set", how: "quiet", model: "opus", effort: "medium", set: "model=opus effort=medium mode=default", confirmed: "medium"},
 		{name: "a level of another model", model: "sonnet", effort: "max", err: `effort "max" is not offered by this agent for this model; available: low, medium, high`},
+		{name: "another level confirmed", how: "clamp", model: "opus", effort: "max", err: `effort "max" was set but the agent confirmed "low"`},
 		{name: "a model without levels", model: "haiku", effort: "high", err: "this agent offers no effort setting for this model; leave Effort blank"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

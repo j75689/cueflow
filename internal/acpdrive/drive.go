@@ -168,7 +168,8 @@ func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.N
 }
 
 // selectEffort sets the effort among the session's options opts and returns the level the agent
-// confirmed (its current value after the set, else the value set). It never picks another level.
+// confirmed (its current value after the set, else the value set). It never picks another level, and
+// an agent that confirms another one fails the run.
 func selectEffort(ctx context.Context, conn *acp.ClientSideConnection, session acp.SessionId, opts []acp.SessionConfigOption, want string) (string, error) {
 	id, choices, _, ok := effortOption(opts)
 	if !ok {
@@ -184,6 +185,9 @@ func selectEffort(ctx context.Context, conn *acp.ClientSideConnection, session a
 		return "", err
 	}
 	if _, _, current, ok := effortOption(resp.ConfigOptions); ok && current != "" {
+		if !strings.EqualFold(current, value) {
+			return "", fmt.Errorf("effort %q was set but the agent confirmed %q", value, current)
+		}
 		return current, nil
 	}
 	return value, nil

@@ -207,20 +207,26 @@ func TestEffortUnsupportedFailsWithoutRetry(t *testing.T) {
 }
 
 // An acp_agent agent's effort is set through the agent's thought_level option and recorded; a level
-// the agent doesn't offer fails the run, listing the levels.
+// the agent doesn't offer fails the run, listing the levels, and so does an agent that confirms
+// another level than the one set.
 func TestEffortOnACPAgent(t *testing.T) {
 	e := setup(t)
 	e.crew.MCPBaseURL = e.api.URL
-	var rt store.Connector
-	if code := e.do("POST", "/connectors", map[string]any{"name": "Fake agent", "type": "acp_agent", "config": map[string]any{
-		"preset": "custom", "command": os.Args[0], "env": map[string]any{"CUEFLOW_FAKE_ACP": "1"}, "timeout_minutes": 1,
-	}}, &rt); code != 201 {
-		t.Fatalf("create runtime connector: %d", code)
+	runtime := func(name string, env map[string]any) store.Connector {
+		t.Helper()
+		var rt store.Connector
+		if code := e.do("POST", "/connectors", map[string]any{"name": name, "type": "acp_agent", "config": map[string]any{
+			"preset": "custom", "command": os.Args[0], "env": env, "timeout_minutes": 1,
+		}}, &rt); code != 201 {
+			t.Fatalf("create runtime connector: %d", code)
+		}
+		return rt
 	}
+	rt := runtime("Fake agent", map[string]any{"CUEFLOW_FAKE_ACP": "1"})
 	run := func(effort string) (store.Task, *store.AgentRun) {
 		t.Helper()
 		var agent store.Agent
-		if code := e.do("POST", "/agents", map[string]any{"name": "Remote " + effort, "capabilities": []string{"post_deliverables"},
+		if code := e.do("POST", "/agents", map[string]any{"name": "Remote " + effort + " " + rt.Name, "capabilities": []string{"post_deliverables"},
 			"runtime_connector_id": rt.ID, "effort": effort}, &agent); code != 201 {
 			t.Fatalf("create agent: %d", code)
 		}
@@ -240,6 +246,10 @@ func TestEffortOnACPAgent(t *testing.T) {
 	}
 	if _, r := run("max"); r.Effort != "" || r.Outcome != "error" || !strings.Contains(r.Error, `effort "max" is not offered by this agent for this model; available: low, high`) {
 		t.Fatalf("max: run effort %q, outcome %s, error %q", r.Effort, r.Outcome, r.Error)
+	}
+	rt = runtime("Clamping agent", map[string]any{"CUEFLOW_FAKE_ACP": "1", "CUEFLOW_FAKE_ACP_EFFORT": "low"})
+	if _, r := run("high"); r.Effort != "" || r.Outcome != "error" || !strings.Contains(r.Error, `effort "high" was set but the agent confirmed "low"`) {
+		t.Fatalf("clamped: run effort %q, outcome %s, error %q", r.Effort, r.Outcome, r.Error)
 	}
 }
 
@@ -295,6 +305,13 @@ func TestEffortOnRunnerPool(t *testing.T) {
 	task = serve(pinned, "Pinned")
 	if r, _ := onlyRun(t, e, task); r.Effort != "low" || status(t, e, task) != store.TaskReview {
 		t.Fatalf("pinned: run effort %q, task %s (%s)", r.Effort, status(t, e, task), r.Error)
+	}
+
+	clamped := *cfg
+	clamped.Env = map[string]string{"CUEFLOW_FAKE_ACP": "1", "CUEFLOW_FAKE_ACP_EFFORT": "low"}
+	task = serve(clamped, "Clamped")
+	if r, _ := onlyRun(t, e, task); r.Effort != "" || r.Outcome != "error" || !strings.Contains(r.Error, `effort "high" was set but the agent confirmed "low"`) {
+		t.Fatalf("clamped: run effort %q, outcome %s, error %q", r.Effort, r.Outcome, r.Error)
 	}
 }
 
