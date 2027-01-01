@@ -333,9 +333,11 @@ connector's (built-in only), the provider's or CLI's default.
 A level is never swapped for another. The run records the effort it used next to the model (task page, `AgentRun.effort`):
 the level resolved for a built-in run once a model call succeeded with it, the one the ACP agent confirmed. A run whose
 level fails is not auto-recovered when the connector knew before calling (`anthropic`), nor on `acp_agent` and
-`runner_pool` when the agent doesn't offer the level or the model, or confirms another level: each fails the same way on
-every run. A provider's 400, and an ACP agent's error from the request that sets the level, count as a failed call
-(§6.4). Effort changes nothing about tools, approvals or publishing.
+`runner_pool` when the agent doesn't offer the level or the model, or confirms another level: on `acp_agent` each fails
+the same way on every run. On `runner_pool` the runner that ran the job judges it, with its own agent version and
+Models/Efforts pin, and the task goes to `WAITING_HUMAN` without trying another runner in the pool; if its runners
+differ, align them or pick a model and level every runner offers. A provider's 400, and an ACP agent's error from the
+request that sets the level, count as a failed call (§6.4). Effort changes nothing about tools, approvals or publishing.
 
 - **GPT-5.6 on the `openai` connector**: CueFlow calls Chat Completions with function tools, where these models refuse
   any effort but `none` ("Function tools with reasoning_effort are not supported for gpt-5.6-sol in
