@@ -190,4 +190,7 @@ type CompleteRequest struct {
 	// Effort is the level the agent confirmed for the job's effort (or the runner's pin); blank when
 	// none was set, or from a runner before this field.
 	Effort string `json:"effort,omitempty"`
+	// Permanent means Error is one a retry would hit again (a model or effort the agent doesn't offer),
+	// so the server doesn't auto-recover the run. A runner before this field leaves it out: retried.
+	Permanent bool `json:"permanent,omitempty"`
 }
