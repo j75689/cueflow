@@ -18,7 +18,8 @@ import (
 // effortAgent offers a model, a mode and, like claude-agent-acp, effort levels that depend on the
 // model: "opus" has low to max, "haiku" none. A new session starts on sonnet (low, medium, high).
 // Its answer lists the options set, in order, and Claude Code's effort variable if it has one. FAKE_EFFORT_AGENT="quiet" answers a set with no
-// options, so the value set is all there is to confirm. "clamp" confirms low whatever is set.
+// options, so the value set is all there is to confirm. "clamp" confirms low whatever is set, and
+// "refuse" fails the request that sets the effort.
 type effortAgent struct {
 	acp.Agent
 	conn *acp.AgentSideConnection
@@ -70,6 +71,9 @@ func (a *effortAgent) SetSessionConfigOption(_ context.Context, p acp.SetSession
 	if p.ValueId == nil {
 		return acp.SetSessionConfigOptionResponse{}, errors.New("unexpected request")
 	}
+	if a.how == "refuse" && p.ValueId.ConfigId == "effort" {
+		return acp.SetSessionConfigOptionResponse{}, errors.New("effort is busy")
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.set = append(a.set, fmt.Sprintf("%s=%s", p.ValueId.ConfigId, p.ValueId.Value))
@@ -107,12 +111,14 @@ func (a *effortAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.Prom
 // The effort is set after the model, from the levels of that model, and before the mode that asks
 // (the last step). Blank sets nothing. A level the model doesn't offer, or a model with no levels,
 // fails before the prompt, and no other level is set instead. So does an agent that confirms another
-// level than the one set.
+// level than the one set. Those fail the same way on every run, so the result says they are
+// permanent; a set request that fails may pass on a retry, so it is not.
 func TestRunSelectsTheEffort(t *testing.T) {
 	for _, c := range []struct {
 		name, how, model, effort string
 		env                      []string
 		set, confirmed, err      string
+		transient                bool
 	}{
 		{name: "blank", model: "opus", set: "model=opus mode=default"},
 		{name: "blank keeps Claude Code's own variable", env: []string{claudeEffortEnv + "=high"}, set: "mode=default env=high"},
@@ -126,6 +132,8 @@ func TestRunSelectsTheEffort(t *testing.T) {
 		{name: "a level of another model", model: "sonnet", effort: "max", err: `effort "max" is not offered by this agent for this model; available: low, medium, high`},
 		{name: "another level confirmed", how: "clamp", model: "opus", effort: "max", err: `effort "max" was set but the agent confirmed "low"`},
 		{name: "a model without levels", model: "haiku", effort: "high", err: "this agent offers no effort setting for this model; leave Effort blank"},
+		{name: "a model not offered", model: "gpt", effort: "high", err: `model "gpt" is not offered by this agent; available: sonnet, opus, haiku`},
+		{name: "a failed set", how: "refuse", effort: "high", err: "select effort: ", transient: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -133,8 +141,9 @@ func TestRunSelectsTheEffort(t *testing.T) {
 				Model: c.model, Effort: c.effort,
 				Launch: connector.RuntimeLaunch{Command: os.Args[0], Env: append(c.env, "FAKE_EFFORT_AGENT="+cmpOr(c.how, "yes")), Timeout: 30 * time.Second}})
 			if c.err != "" {
-				if res.Err == nil || !strings.Contains(res.Err.Error(), c.err) || res.FinalText != "" || res.Effort != "" {
-					t.Fatalf("want a failure with %q before the prompt, got err=%v text=%q effort=%q", c.err, res.Err, res.FinalText, res.Effort)
+				if res.Err == nil || !strings.Contains(res.Err.Error(), c.err) || res.FinalText != "" || res.Effort != "" || res.Permanent == c.transient {
+					t.Fatalf("want a failure with %q before the prompt, permanent %v; got err=%v text=%q effort=%q permanent %v",
+						c.err, !c.transient, res.Err, res.FinalText, res.Effort, res.Permanent)
 				}
 				return
 			}
