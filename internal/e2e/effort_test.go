@@ -243,8 +243,9 @@ func TestEffortOnACPAgent(t *testing.T) {
 	}
 }
 
-// onlyRun is the task's only run and the payload of its runner job.
-func onlyRun(t *testing.T, e *env, task store.Task) (*store.AgentRun, string) {
+// onlyRun is the task's only run and the payload of its runner job (decoded: PostgreSQL keeps it as
+// jsonb, which doesn't keep the JSON's spacing).
+func onlyRun(t *testing.T, e *env, task store.Task) (*store.AgentRun, map[string]any) {
 	t.Helper()
 	ctx := context.Background()
 	runs, _ := e.store.ListAgentRuns(ctx, task.ID)
@@ -255,7 +256,11 @@ func onlyRun(t *testing.T, e *env, task store.Task) (*store.AgentRun, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return runs[0], string(job.Payload)
+	var payload map[string]any
+	if err := json.Unmarshal(job.Payload, &payload); err != nil {
+		t.Fatal(err)
+	}
+	return runs[0], payload
 }
 
 // A runner_pool job carries the agent's effort (none when blank); the runner sets it, or its own pin
@@ -275,13 +280,13 @@ func TestEffortOnRunnerPool(t *testing.T) {
 	}
 
 	task := serve(*cfg, "Blank")
-	if r, payload := onlyRun(t, e, task); r.Effort != "" || strings.Contains(payload, `"effort"`) || status(t, e, task) != store.TaskReview {
+	if r, payload := onlyRun(t, e, task); r.Effort != "" || payload["effort"] != nil || status(t, e, task) != store.TaskReview {
 		t.Fatalf("blank: run effort %q, job %s, task %s (%s)", r.Effort, payload, status(t, e, task), r.Error)
 	}
 
 	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high"}, nil)
 	task = serve(*cfg, "High")
-	if r, payload := onlyRun(t, e, task); r.Effort != "high" || !strings.Contains(payload, `"effort":"high"`) || status(t, e, task) != store.TaskReview {
+	if r, payload := onlyRun(t, e, task); r.Effort != "high" || payload["effort"] != "high" || status(t, e, task) != store.TaskReview {
 		t.Fatalf("high: run effort %q, job %s, task %s (%s)", r.Effort, payload, status(t, e, task), r.Error)
 	}
 
