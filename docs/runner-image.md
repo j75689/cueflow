@@ -154,11 +154,13 @@ runs the Go tests and runs the script against both images.
 
 A new version can also change what an agent asks CueFlow about. `TestRealAgentsAskCueFlow` runs the real adapters
 against a fake model, with no account, and checks that CueFlow's tools work and that the shell and file edits are
-refused. CI runs it; to run it yourself:
+refused. `TestRealAgentsSendTheEffort` checks that an agent's effort reaches the model through Claude Code and Codex.
+If a new Codex no longer lists the model that test uses, pick another one in `internal/e2e/realagents_test.go`. CI runs
+both; to run them yourself:
 
 ```bash
 npm install -g $(grep '^@agentclientprotocol/' internal/connectors/acpagent/pins.txt)
-CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgentsAskCueFlow ./internal/e2e/
+CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgents ./internal/e2e/
 ```
 
 An agent that is not on `PATH` is skipped. Google Antigravity is tested too, at the version set in

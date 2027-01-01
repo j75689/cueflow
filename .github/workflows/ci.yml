@@ -46,8 +46,8 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      # TestRealAgentsAskCueFlow runs the real agent CLIs against a fake model, so a version that changes
-      # what an agent asks about fails here. It needs no account. Antigravity is not on npm: its version
+      # The TestRealAgents tests run the real agent CLIs against a fake model, so a version that changes what
+      # an agent asks about, or no longer takes the effort, fails here. They need no account. Antigravity is not on npm: its version
       # and checksum are those of the ACP registry (cdn.agentclientprotocol.com/registry).
       - uses: actions/setup-node@v7
         with:
