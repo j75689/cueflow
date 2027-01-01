@@ -58,7 +58,8 @@ permission mode. The level is matched by value, then by name, in any case. A lev
 and lists the available ones ("effort "max" is not offered by this agent for this model; available: low, medium,
 high"); an agent or model without the option fails with "this agent offers no effort setting for this model; leave
 Effort blank". An agent that confirms another level than the one set fails the run too ("effort "high" was set but the
-agent confirmed "low""). Blank sets nothing. The run records the level the agent confirmed. On a runner, the runner's
+agent confirmed "low""). These failures, and a model the agent doesn't offer, are not auto-recovered: the run fails once and the task waits for a
+human with the error in the thread (an error from the request that sets the level is retried). Blank sets nothing. The run records the level the agent confirmed. On a runner, the runner's
 `efforts` pin wins ([runner-image.md](runner-image.md)); a runner from before effort support ignores it (see
 [agentic-flow.md](agentic-flow.md#65-effort)).
 
