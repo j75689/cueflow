@@ -62,7 +62,7 @@ func (c *Crew) runnerLoop(ctx context.Context, task *store.Task, a *store.Agent,
 	job, err := c.store.CreateRunnerJob(ctx, store.NewRunnerJob{
 		OrgID: task.OrgID, TaskID: task.ID, AgentRunID: &run.ID, Labels: pool.Labels(), LabelMatch: pool.LabelMatch(),
 		Payload: runnerapi.Job{
-			TaskID: task.ID.String(), Title: task.Title, Preset: pool.Preset(), Model: pool.Model(), Prompt: prompt,
+			TaskID: task.ID.String(), Title: task.Title, Preset: pool.Preset(), Model: pool.Model(), Effort: a.Effort, Prompt: prompt,
 			MCPPath: MCPPathPrefix + token, TimeoutSeconds: int(timeout.Seconds()), AllowWeb: pool.AllowWeb(),
 		},
 	})
@@ -117,13 +117,13 @@ func (c *Crew) waitRunnerJob(ctx context.Context, run *store.AgentRun, env *runE
 		select {
 		case <-ctx.Done():
 			res = c.stopRunnerJob(context.WithoutCancel(ctx), job.ID, 5*time.Second)
-			return c.acpOutcome(ctx, run, env, res, timeout)
+			return c.runnerOutcome(ctx, run, env, job, res, timeout)
 		case <-mrun.done:
 			// A terminal tool (complete_task / ask_human / ...) ended the task; the runner stops its
 			// agent and reports the tail of the conversation before we move on. Not with ctx: a call refused
 			// for a lost claim closes done and cancels the run together, and the job must stop either way.
 			res = c.stopRunnerJob(context.WithoutCancel(ctx), job.ID, 20*time.Second)
-			return c.acpOutcome(ctx, run, env, res, timeout)
+			return c.runnerOutcome(ctx, run, env, job, res, timeout)
 		case <-handOver:
 			return &outcome{kind: "handover", job: job.ID, token: mrun.token}
 		case <-t.C:
@@ -150,6 +150,19 @@ func (c *Crew) waitRunnerJob(ctx context.Context, run *store.AgentRun, env *runE
 			res, finished = runnerResult(cur), true
 		}
 	}
+	return c.runnerOutcome(ctx, run, env, job, res, timeout)
+}
+
+// runnerOutcome is acpOutcome for what a runner reported, with a note in the thread when the runner
+// didn't confirm the effort the job asked for: a runner from before effort support ignores it, and the
+// run then records no effort.
+func (c *Crew) runnerOutcome(ctx context.Context, run *store.AgentRun, env *runEnv, job *store.RunnerJob, res acpdrive.Result, timeout time.Duration) *outcome {
+	var payload runnerapi.Job
+	_ = json.Unmarshal(job.Payload, &payload)
+	// No stop reason: the runner reported nothing (or failed), so there is nothing to say about the effort.
+	if payload.Effort != "" && res.Effort == "" && res.Err == nil && res.StopReason != "" {
+		c.system(ctx, job.TaskID, fmt.Sprintf("The runner did not confirm effort %s (it may predate effort support); the agent used its default.", payload.Effort))
+	}
 	return c.acpOutcome(ctx, run, env, res, timeout)
 }
 
@@ -162,7 +175,7 @@ func runnerResult(job *store.RunnerJob) acpdrive.Result {
 	}
 	res := acpdrive.Result{
 		AgentName: cr.AgentName, StopReason: acp.StopReason(cr.StopReason), FinalText: cr.FinalText, Refused: cr.Refused,
-		ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled,
+		ToolCalls: cr.ToolCalls, TimedOut: cr.TimedOut, Canceled: cr.Canceled, Effort: cr.Effort,
 		Usage: &acp.Usage{InputTokens: cr.InputTokens, OutputTokens: cr.OutputTokens},
 	}
 	if cr.Error != "" {

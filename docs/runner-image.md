@@ -98,6 +98,7 @@ The mapping lives in `runner.json` in the `config` volume, next to the credentia
   "commands": { "gemini": "gemini --acp", "custom": "/usr/local/bin/my-acp-server --stdio" },
   "auth_methods": { "custom": "oauth-personal" },
   "models": { "gemini": "gemini-2.5-pro" },
+  "efforts": { "codex": "medium" },
   "allow_presets": ["claude-code", "gemini"]
 }
 ```
@@ -105,6 +106,7 @@ The mapping lives in `runner.json` in the `config` volume, next to the credentia
 - `commands` replaces a preset's launch command.
 - `auth_methods` names the ACP `authenticate` method, for agents that require one.
 - `models` pins a model. It wins over the model the server asks for.
+- `efforts` pins a thinking effort, set through the agent's `thought_level` option. It wins over the agent's effort.
 - `allow_presets` refuses jobs for any other agent.
 - `headers` are sent on every request to CueFlow, for a CueFlow behind Cloudflare Access: see
   [deploy/runner](../deploy/runner/README.md#behind-cloudflare-access). Agents are never given them.
@@ -152,11 +154,13 @@ runs the Go tests and runs the script against both images.
 
 A new version can also change what an agent asks CueFlow about. `TestRealAgentsAskCueFlow` runs the real adapters
 against a fake model, with no account, and checks that CueFlow's tools work and that the shell and file edits are
-refused. CI runs it; to run it yourself:
+refused. `TestRealAgentsSendTheEffort` checks that an agent's effort reaches the model through Claude Code and Codex.
+If a new Codex no longer lists the model that test uses, pick another one in `internal/e2e/realagents_test.go`. CI runs
+both; to run them yourself:
 
 ```bash
 npm install -g $(grep '^@agentclientprotocol/' internal/connectors/acpagent/pins.txt)
-CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgentsAskCueFlow ./internal/e2e/
+CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgents ./internal/e2e/
 ```
 
 An agent that is not on `PATH` is skipped. Google Antigravity is tested too, at the version set in

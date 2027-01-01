@@ -115,7 +115,7 @@ func (c *Crew) acpLoop(ctx context.Context, task *store.Task, a *store.Agent, ru
 	res := acpdrive.Run(ctx, acpdrive.Params{
 		Launch: launch, AuthMethod: authMethod, AllowWeb: allowWeb,
 		MCPURL: strings.TrimRight(c.MCPBaseURL, "/") + MCPPathPrefix + token,
-		Model:  launch.Model, Prompt: prompt, Ended: mrun.done, Sink: crewSink{c: c, task: task, agent: a}, CredentialHint: hint,
+		Model:  launch.Model, Effort: a.Effort, Prompt: prompt, Ended: mrun.done, Sink: crewSink{c: c, task: task, agent: a}, CredentialHint: hint,
 	})
 	return c.acpOutcome(ctx, run, env, res, launch.Timeout)
 }
@@ -126,6 +126,7 @@ func (c *Crew) acpOutcome(ctx context.Context, run *store.AgentRun, env *runEnv,
 	if res.AgentName != "" {
 		run.Model = res.AgentName
 	}
+	run.Effort = res.Effort
 	run.Turns = max(run.Turns, 1)
 	run.ToolCalls += res.ToolCalls
 	if u := res.Usage; u != nil {

@@ -217,6 +217,8 @@ type RuntimeLaunch struct {
 	Args    []string
 	// Env is appended to the server's environment for the agent process (KEY=VALUE).
 	Env []string
+	// Unset names variables the agent process must not get, from the server's environment or from Env.
+	Unset []string
 	// Timeout bounds one agent run.
 	Timeout time.Duration
 	// Model, when set, is requested from the agent (if it supports choosing one).

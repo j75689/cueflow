@@ -5,6 +5,7 @@
 package crew
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -514,6 +515,11 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 	}
 	defer hub.Close(model)
 	run.ConnectorID, run.Model, run.Runtime = &connID, model.Model(), "builtin"
+	// The run records the effort once a call applied it.
+	effort := a.Effort
+	if e, ok := model.(llm.Efforter); ok {
+		effort = cmp.Or(a.Effort, e.Effort())
+	}
 	if w, ok := model.(llm.ContextWindower); ok {
 		run.ContextWindow = w.ContextWindow(ctx)
 	}
@@ -546,10 +552,13 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 		if run.Turns > 0 && turnsOver(ctx) {
 			return &outcome{kind: "continue"} // the delivery is nearly over; a fresh run takes the next turn
 		}
-		resp, err := model.Chat(agentCtx, llm.Request{System: system, Messages: msgs, Tools: llmTools})
+		resp, err := model.Chat(agentCtx, llm.Request{System: system, Messages: msgs, Tools: llmTools, Effort: a.Effort})
 		if err != nil {
 			if ctx.Err() != nil {
 				return &outcome{kind: "canceled"}
+			}
+			if errors.Is(err, llm.ErrUnsupportedEffort) {
+				return &outcome{kind: "error", text: err.Error()}
 			}
 			if errors.Is(err, llm.ErrContextOverflow) {
 				c.logger.Warn("context window exceeded", "task", task.ID, "turns", run.Turns, "err", err)
@@ -558,6 +567,7 @@ func (c *Crew) loop(ctx context.Context, task *store.Task, a *store.Agent, run *
 			return &outcome{kind: "error", text: err.Error(), retry: true}
 		}
 		run.Turns++
+		run.Effort = effort
 		run.InputTokens += resp.Usage.InputTokens
 		run.OutputTokens += resp.Usage.OutputTokens
 		run.CacheReadTokens += resp.Usage.CacheReadTokens

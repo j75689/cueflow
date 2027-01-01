@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -42,7 +43,11 @@ type fakeModel struct {
 	mu      sync.Mutex
 	outputs []string // what the steps returned to the model
 	asides  []string // the ends of the requests answered with an approval
+	efforts []modelEffort
 }
+
+// modelEffort is the thinking effort a request asked a model for.
+type modelEffort struct{ model, effort string }
 
 const approval = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"fake"}`
 
@@ -77,6 +82,7 @@ func (f *fakeModel) String() string {
 
 func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	body, _ := io.ReadAll(r.Body)
+	f.noteEffort(body)
 	switch {
 	case strings.HasSuffix(r.URL.Path, "/responses"):
 		f.openAI(w, body)
@@ -89,6 +95,32 @@ func (f *fakeModel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 		_, _ = io.WriteString(w, `{"error":{"code":404,"message":"not served by the fake model"}}`)
 	}
+}
+
+// noteEffort keeps the model and effort of a request to OpenAI or Anthropic. It leaves out one that wants
+// JSON back: the CLI makes it for itself, at an effort of its own, such as Claude Code naming its session.
+func (f *fakeModel) noteEffort(body []byte) {
+	type config struct {
+		Effort string `json:"effort"`
+		Format *struct {
+			Type string `json:"type"`
+		} `json:"format"`
+	}
+	var req struct {
+		Model        string `json:"model"`
+		Reasoning    config `json:"reasoning"`     // OpenAI, with the format in text
+		Text         config `json:"text"`          // OpenAI
+		OutputConfig config `json:"output_config"` // Anthropic
+	}
+	if json.Unmarshal(body, &req) != nil || req.Model == "" {
+		return
+	}
+	if f := cmp.Or(req.Text.Format, req.OutputConfig.Format); f != nil && f.Type == "json_schema" {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.efforts = append(f.efforts, modelEffort{req.Model, req.Reasoning.Effort + req.OutputConfig.Effort})
 }
 
 // event writes one server-sent event whose data carries its type, as OpenAI and Anthropic do.
@@ -255,6 +287,9 @@ type realAgent struct {
 	shell, edit func(file string) modelStep
 	// editRefused is how CueFlow's note on the refused edit starts.
 	editRefused string
+	// effortModel is a model the agent offers with effort levels, "low" and "max" among them, and part of
+	// the name it requests it by; "" = the agent is not tested with an effort.
+	effortModel string
 }
 
 var realAgents = []realAgent{
@@ -271,6 +306,7 @@ var realAgents = []realAgent{
 			return modelStep{"Write", map[string]any{"file_path": file, "content": "hello\n"}}
 		},
 		editRefused: `Refused "Write `,
+		effortModel: "opus",
 	},
 	{
 		name: "codex", binary: "codex-acp",
@@ -289,6 +325,7 @@ var realAgents = []realAgent{
 			return modelStep{"exec_command", map[string]any{"cmd": "apply_patch <<'EOF'\n*** Begin Patch\n*** Add File: " + file + "\n+hello\n*** End Patch\nEOF"}}
 		},
 		editRefused: `Refused "Edit files"`,
+		effortModel: "gpt-6.3-astra", // from codex's own list: it knows no levels for another model
 	},
 	{
 		name: "antigravity", binary: "antigravity",
@@ -317,18 +354,24 @@ var realAgents = []realAgent{
 	},
 }
 
+// need skips the test when the agent's CLI is missing, or fails it with CUEFLOW_TEST_AGENTS=1.
+func (a realAgent) need(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath(a.binary); err != nil {
+		if os.Getenv("CUEFLOW_TEST_AGENTS") != "" {
+			t.Fatal(err)
+		}
+		t.Skip(a.binary + " not found")
+	}
+}
+
 // Each real agent works a task on the CueFlow host: it can use CueFlow's tools, and CueFlow refuses it
 // the shell and file edits. Needs the CLIs on PATH (npm install -g the specs in pins.txt; Antigravity
 // from the ACP registry); one that is missing is skipped, or fails with CUEFLOW_TEST_AGENTS=1, as in CI.
 func TestRealAgentsAskCueFlow(t *testing.T) {
 	for _, a := range realAgents {
 		t.Run(a.name, func(t *testing.T) {
-			if _, err := exec.LookPath(a.binary); err != nil {
-				if os.Getenv("CUEFLOW_TEST_AGENTS") != "" {
-					t.Fatal(err)
-				}
-				t.Skip(a.binary + " not found")
-			}
+			a.need(t)
 			for _, name := range []string{"cueflow tool", "shell", "file edit"} {
 				t.Run(name, func(t *testing.T) {
 					if problem := runRealAgent(t, a, name); problem != "" {
@@ -359,27 +402,7 @@ func runRealAgent(t *testing.T, a realAgent, name string) string {
 	modelSrv := httptest.NewServer(model)
 	defer modelSrv.Close()
 
-	e := setup(t)
-	e.crew.MCPBaseURL = e.api.URL
-	// Not t.TempDir: a CLI may still be writing there when the test ends, which would fail its removal.
-	home, err := os.MkdirTemp("", "cueflow-agent-home-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(home) })
-	config := a.config(t, modelSrv.URL, home)
-	config["timeout_minutes"] = 1
-	var rt store.Connector
-	if code := e.do("POST", "/connectors", map[string]any{"name": a.name, "type": "acp_agent", "config": config}, &rt); code != 201 {
-		t.Fatalf("create runtime connector: %d", code)
-	}
-	var agent store.Agent
-	if code := e.do("POST", "/agents", map[string]any{"name": a.name, "slug": a.name, "runtime_connector_id": rt.ID}, &agent); code != 201 {
-		t.Fatalf("create agent: %d", code)
-	}
-	var task store.Task
-	e.do("POST", "/tasks", map[string]any{"title": "Try it", "assignee_agent_id": agent.ID}, &task)
-	e.crew.RunPending(context.Background(), 1)
+	e, task := workRealAgent(t, a, modelSrv.URL, "", "")
 
 	got, _ := e.store.GetTask(context.Background(), task.ID)
 	var msgs []store.TaskMessage
@@ -400,4 +423,84 @@ func runRealAgent(t *testing.T, a realAgent, name string) string {
 		return "the agent could not work the task with CueFlow's tools\n" + state
 	}
 	return ""
+}
+
+// workRealAgent has the agent work one task, with the fake model at url. model and effort are what CueFlow
+// asks it for; "" keeps its own.
+func workRealAgent(t *testing.T, a realAgent, url, model, effort string) (*env, store.Task) {
+	t.Helper()
+	e := setup(t)
+	e.crew.MCPBaseURL = e.api.URL
+	// Not t.TempDir: a CLI may still be writing there when the test ends, which would fail its removal.
+	home, err := os.MkdirTemp("", "cueflow-agent-home-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(home) })
+	config := a.config(t, url, home)
+	config["timeout_minutes"], config["model"] = 1, model
+	var rt store.Connector
+	if code := e.do("POST", "/connectors", map[string]any{"name": a.name, "type": "acp_agent", "config": config}, &rt); code != 201 {
+		t.Fatalf("create runtime connector: %d", code)
+	}
+	var agent store.Agent
+	if code := e.do("POST", "/agents", map[string]any{"name": a.name, "slug": a.name, "runtime_connector_id": rt.ID, "effort": effort}, &agent); code != 201 {
+		t.Fatalf("create agent: %d", code)
+	}
+	var task store.Task
+	e.do("POST", "/tasks", map[string]any{"title": "Try it", "assignee_agent_id": agent.ID}, &task)
+	e.crew.RunPending(context.Background(), 1)
+	return e, task
+}
+
+// An agent's effort reaches the model through each real adapter, and the run records it. A level the
+// adapter doesn't offer fails the run before the model is asked.
+func TestRealAgentsSendTheEffort(t *testing.T) {
+	for _, a := range realAgents {
+		if a.effortModel == "" {
+			continue
+		}
+		t.Run(a.name, func(t *testing.T) {
+			a.need(t)
+			// Claude Code's own variable on the machine must not win over the agent's effort.
+			t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "high")
+			// Two levels, as either one may be the model's default.
+			for _, c := range []struct {
+				effort string
+				ok     bool
+			}{{"low", true}, {"max", true}, {"bogus", false}} {
+				t.Run(c.effort, func(t *testing.T) {
+					model := &fakeModel{steps: []modelStep{{"complete_task", map[string]any{"summary": "Done."}}}}
+					srv := httptest.NewServer(model)
+					defer srv.Close()
+					e, task := workRealAgent(t, a, srv.URL, a.effortModel, c.effort)
+					runs, err := e.store.ListAgentRuns(context.Background(), task.ID)
+					if err != nil || len(runs) != 1 {
+						t.Fatalf("runs: %d, %v", len(runs), err)
+					}
+					run := runs[0]
+					model.mu.Lock()
+					defer model.mu.Unlock()
+					asked := 0
+					for _, m := range model.efforts {
+						if !strings.Contains(m.model, a.effortModel) {
+							continue // the CLI also uses other models for itself
+						}
+						if asked++; m.effort != c.effort {
+							t.Errorf("%s was asked for effort %q, want %q", m.model, m.effort, c.effort)
+						}
+					}
+					if c.ok {
+						if asked == 0 || run.Status == "FAILED" || run.Effort != c.effort {
+							t.Errorf("run %s, effort %q (%s); requests: %+v", run.Status, run.Effort, run.Error, model.efforts)
+						}
+						return
+					}
+					if asked != 0 || run.Status != "FAILED" || run.Effort != "" || !strings.Contains(run.Error, `effort "bogus" is not offered`) {
+						t.Errorf("run %s, effort %q (%s); requests: %+v", run.Status, run.Effort, run.Error, model.efforts)
+					}
+				})
+			}
+		})
+	}
 }

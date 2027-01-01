@@ -699,12 +699,12 @@ func (s *Store) HumanMessageSince(ctx context.Context, taskID uuid.UUID, t time.
 // agentRunColumns and agentRunDest keep every query that loads an AgentRun reading the same columns.
 const agentRunColumns = `id, task_id, agent_id, status, turns, tool_calls, input_tokens, output_tokens,
 	cache_read_tokens, cache_write_tokens, error, connector_id, model, runtime, started_at, finished_at,
-	context_tokens, context_window, outcome`
+	context_tokens, context_window, outcome, effort`
 
 func agentRunDest(r *store.AgentRun) []any {
 	return []any{&r.ID, &r.TaskID, &r.AgentID, &r.Status, &r.Turns, &r.ToolCalls, &r.InputTokens, &r.OutputTokens,
 		&r.CacheReadTokens, &r.CacheWriteTokens, &r.Error, &r.ConnectorID, &r.Model, &r.Runtime, &r.StartedAt, &r.FinishedAt,
-		&r.ContextTokens, &r.ContextWindow, &r.Outcome}
+		&r.ContextTokens, &r.ContextWindow, &r.Outcome, &r.Effort}
 }
 
 // StartAgentRun opens the run a claim minted (Claim.RunID).
@@ -723,10 +723,10 @@ func (s *Store) FinishAgentRun(ctx context.Context, r *store.AgentRun) error {
 	}
 	_, err := s.pool.Exec(ctx, `UPDATE agent_runs SET status=$2, turns=$3, tool_calls=$4, input_tokens=$5, output_tokens=$6,
 		error=$7, connector_id=$8, model=$9, runtime=$10, cache_read_tokens=$11, cache_write_tokens=$12,
-		context_tokens=$13, context_window=$14, outcome=$15, finished_at=NOW()
+		context_tokens=$13, context_window=$14, outcome=$15, effort=$16, finished_at=NOW()
 		WHERE id=$1`,
 		r.ID, r.Status, r.Turns, r.ToolCalls, r.InputTokens, r.OutputTokens, r.Error, r.ConnectorID, r.Model, runtime,
-		r.CacheReadTokens, r.CacheWriteTokens, r.ContextTokens, r.ContextWindow, r.Outcome)
+		r.CacheReadTokens, r.CacheWriteTokens, r.ContextTokens, r.ContextWindow, r.Outcome, r.Effort)
 	return err
 }
 

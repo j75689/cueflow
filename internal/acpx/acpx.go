@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -30,9 +31,13 @@ type Process struct {
 }
 
 // command is the agent's process, in its own process group. Its environment is procenv's: CueFlow's own
-// settings and credentials are left out, launch.Env is added.
+// settings and credentials are left out, launch.Env is added, then launch.Unset is removed.
 func command(launch connector.RuntimeLaunch, cwd string) *exec.Cmd {
 	cmd := procenv.Command(launch.Command, launch.Args, launch.Env...)
+	cmd.Env = slices.DeleteFunc(cmd.Env, func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(launch.Unset, k)
+	})
 	cmd.Dir = cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// A process the agent started outside its group (setsid, nohup) can keep holding its stderr; without a

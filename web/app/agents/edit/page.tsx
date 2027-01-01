@@ -71,8 +71,12 @@ const blank = (): AgentInput => ({
   max_turns: 12,
   auto_handoff: false,
   auto_recover: 0,
+  effort: "",
   is_active: true,
 });
+
+// Suggested effort levels; a provider or agent CLI may define others (OpenAI's none, ...).
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 function slugify(name: string): string {
   return name
@@ -124,6 +128,7 @@ function AgentEditor() {
       max_turns: a.max_turns,
       auto_handoff: a.auto_handoff ?? false,
       auto_recover: a.auto_recover ?? 0,
+      effort: a.effort ?? "",
       is_active: a.is_active,
     });
     setSlugTouched(true);
@@ -598,6 +603,25 @@ function AgentEditor() {
                   }
                 />
               </Field>
+              {selectedRuntimeType !== "external" && (
+                <Field
+                  label="Effort"
+                  help="How hard the agent thinks: low, medium, high, xhigh, max, or a level the provider or agent CLI defines. Blank: the connector's setting, else the provider's or CLI's default. A level the model doesn't offer fails the run."
+                >
+                  <Input
+                    list="effort-levels"
+                    value={form.effort}
+                    placeholder="Connector / default"
+                    maxLength={32}
+                    onChange={(e) => set("effort", e.target.value)}
+                  />
+                  <datalist id="effort-levels">
+                    {EFFORTS.map((l) => (
+                      <option key={l} value={l} />
+                    ))}
+                  </datalist>
+                </Field>
+              )}
               {selectedRuntimeType !== "external" && (
                 <Field
                   label="Auto-recover"

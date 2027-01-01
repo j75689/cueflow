@@ -5,6 +5,7 @@ package openai
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -53,6 +54,7 @@ func init() {
 				Help: "Sent with every request, e.g. a gateway key. OpenRouter defaults HTTP-Referer and X-Title to CueFlow"},
 			{Key: "max_tokens", Label: "Max output tokens", Type: connector.FieldNumber, Default: 8000},
 			contextWindowField,
+			effortField,
 			{Key: "temperature", Label: "Temperature", Type: connector.FieldString, Help: "Optional, e.g. 0.7. Blank uses the server default."},
 		},
 		DefaultName: func(cfg connector.Config) string {
@@ -64,6 +66,11 @@ func init() {
 		},
 	}, New)
 }
+
+// effortField is sent as reasoning_effort, only when set (some models and local servers refuse the
+// key); an agent's effort takes its place.
+var effortField = connector.Field{Key: "effort", Label: "Effort", Type: connector.FieldString,
+	Help: "Sent as reasoning_effort, e.g. low, medium or high (the levels depend on the model). Blank: not sent, so the model's default applies. Leave it blank for GPT-5.6, which refuses an effort together with an agent's tools"}
 
 // contextWindowField is the model's input limit, for showing how full a run's context is. It
 // depends on the model (and, for local servers, on how they were started), not the provider, so
@@ -85,6 +92,8 @@ type Client struct {
 	// tokens, when set, supplies short-lived OAuth access tokens (Vertex AI).
 	tokens oauth2.TokenSource
 	logger *slog.Logger
+	// effort is sent as reasoning_effort to a request without one ("" = not sent).
+	effort string
 	// noStreamOptions and noStream are set once the server has refused stream_options, or streaming
 	// itself, so later calls don't ask again.
 	noStreamOptions, noStream atomic.Bool
@@ -102,6 +111,7 @@ func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
 		model:       firstNonEmpty(cfg.String("model"), p.model),
 		apiKey:      cfg.String("api_key"),
 		temperature: cfg.String("temperature"),
+		effort:      cfg.String("effort"),
 		maxTokens:   cfg.Int("max_tokens", 8000),
 		// No overall timeout (it would cut a stream off), and a server that doesn't stream answers
 		// only once the whole answer is written. Chat bounds each call with llm.CallTimeout.
@@ -132,6 +142,9 @@ func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
 }
 
 func (c *Client) Model() string { return c.model }
+
+// Effort is the connector's effort, for a request without one ("" = reasoning_effort isn't sent).
+func (c *Client) Effort() string { return c.effort }
 
 func (c *Client) Test(ctx context.Context) (*connector.TestResult, error) {
 	resp, err := c.Chat(ctx, llm.Request{
@@ -207,6 +220,10 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (*llm.Response, erro
 		if _, err := fmt.Sscan(c.temperature, &t); err == nil {
 			body["temperature"] = t
 		}
+	}
+	// Never dropped to retry a refusal: a run that asked for an effort doesn't silently run without it.
+	if effort := cmp.Or(req.Effort, c.effort); effort != "" {
+		body["reasoning_effort"] = effort
 	}
 	if len(req.Tools) > 0 {
 		tools := make([]map[string]any, 0, len(req.Tools))

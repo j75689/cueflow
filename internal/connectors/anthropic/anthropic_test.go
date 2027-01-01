@@ -658,3 +658,49 @@ func TestStreamCutOrOverloadedIsRetried(t *testing.T) {
 		t.Fatalf("invalid event error: %v after %d calls", err, calls.Load())
 	}
 }
+
+// An agent's effort (Request.Effort) wins over the connector's; blank keeps the connector's (default
+// high). A level Claude doesn't have fails before any call, listing the levels.
+func TestEffort(t *testing.T) {
+	isolateEnv(t)
+	var calls atomic.Int32
+	srv, last := fakeMessages(t)
+	counted := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		srv.Config.Handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(counted.Close)
+	inst, err := connector.Build("anthropic", connector.Config{"api_key": "sk-test", "base_url": counted.URL}, connector.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := inst.(llm.Efforter).Effort(); e != "high" {
+		t.Fatalf("connector effort %q, want the default high", e)
+	}
+	effortSent := func(effort string) any {
+		t.Helper()
+		if _, err := inst.(connector.LLM).Chat(context.Background(), llm.Request{
+			Messages: []llm.Message{{Role: llm.RoleUser, Content: "ping"}}, Effort: effort}); err != nil {
+			t.Fatal(err)
+		}
+		oc, _ := last().body["output_config"].(map[string]any)
+		return oc["effort"]
+	}
+	if got := effortSent(""); got != "high" {
+		t.Fatalf("blank: effort %v, want the connector's high", got)
+	}
+	if got := effortSent("low"); got != "low" {
+		t.Fatalf("agent low: effort %v", got)
+	}
+
+	before := calls.Load()
+	_, err = inst.(connector.LLM).Chat(context.Background(), llm.Request{
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "ping"}}, Effort: "minimal"})
+	if !errors.Is(err, llm.ErrUnsupportedEffort) || !strings.Contains(err.Error(), `"minimal"`) ||
+		!strings.Contains(err.Error(), "low, medium, high, xhigh, max") {
+		t.Fatalf("unsupported effort: %v", err)
+	}
+	if calls.Load() != before {
+		t.Fatal("an unsupported effort still called the API")
+	}
+}

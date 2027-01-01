@@ -216,6 +216,23 @@ agent 的 **Auto-recover** 設定（`auto_recover`，0–10，預設 0 = 關閉�
 - **通知**：每次失敗一則，取代原本那則。「❌ Run failed, auto-recovering」（中斷的 run 或租約過期則為「⚠️ Interrupted, auto-recovering」）內容是「Auto-recover k of n: retrying in …」加上退避時間；超過上限時是「🛑 Run failed, auto-recover gave up」。恢復後成功的 run 照常發它自己的通知。
 - **升級**：migration 0027 會在啟動時執行，新增 `agents.auto_recover`（所有既有 agent 都是 0，設定之前行為不變）、`tasks.retry_at` 與 `tasks.recover_reset_at`。migration 只會往後加：退回舊版 binary 時這些欄位仍會留著，而舊版會立刻認領正在等退避的任務。
 
+### 6.5 Effort
+
+agent 的 **Effort**（`effort`）是它思考的強度：`low`、`medium`、`high`、`xhigh`、`max`，或供應商、agent CLI 自己定義的等級（例如 OpenAI 的 `none`）。在 **Agents** 頁設定（欄位會建議常用等級，外部 runtime 不會顯示），或用 `PATCH /agents/{id}`、team template 設定。留空時行為和以前一樣：用 connector 的設定，沒有就用供應商或 CLI 的預設值。所以同一個 connector 上的兩個 agent 可以用不同的強度思考。
+
+實際採用的等級，優先順序由高到低：runner 針對該 preset 釘住的值（`runner.json` 的 `efforts`）、agent 的設定、connector 的設定（只有內建 runtime）、供應商或 CLI 的預設值。
+
+| Runtime | 設定方式 |
+|---|---|
+| `anthropic`（以及 Bedrock、Vertex 上的 Claude） | `output_config.effort`：agent 的設定，沒有就用 connector 的（預設 `high`）。`low`、`medium`、`high`、`xhigh`、`max` 以外的等級會在呼叫前就讓 run 失敗並列出這些等級；模型不接受的等級則以供應商的錯誤失敗 |
+| `openai` 與相容服務、`gemini_vertex` | `reasoning_effort`：agent 的設定，沒有就用 connector 新增的 **Effort** 欄位；兩者都空白時完全不送，因為有些模型與本機伺服器不接受這個參數。被拒絕時呼叫就失敗，絕不會拿掉它重送。GPT-5.6 的限制見下方 |
+| `acp_agent`、`runner_pool` | agent 的 `thought_level` session 選項，在選模型之後（等級依模型而定）、設定權限模式之前設定，見 [external-agents.md](external-agents.md#外部-agentacp) |
+
+等級絕不會被悄悄換成別的。run 會在模型旁記下它實際用的 effort（任務頁、`AgentRun.effort`）：內建 run 是有模型呼叫成功套用時的解析後等級，ACP 則是 agent 確認的等級。connector 在呼叫前就知道等級不支援時（`anthropic`），失敗的 run 不會 auto-recover；供應商回 400 則算一次失敗的呼叫（§6.4）。Effort 不會改變工具、核准或發布的任何規則。
+
+- **`openai` connector 上的 GPT-5.6**：CueFlow 用 Chat Completions 並帶 function tools，這些模型在那裡只接受 effort `none`，其他等級都會被拒絕（「Function tools with reasoning_effort are not supported for gpt-5.6-sol in /v1/chat/completions」），所以設了 effort 的 run 每次都會失敗。請把 agent 和 connector 的 Effort 都留空，模型仍會以預設強度思考。connector 的測試不帶工具，抓不到這個問題。詳見 [Microsoft 的表格](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning)，其中也列出連 effort 留空都不接受工具的 GPT-6 模型。
+- **升級**：migration 0031 會在啟動時執行，新增 `agents.effort` 與 `agent_runs.effort`，既有資料都是 `''`，設定之前行為不變。這版之前的 runner 會忽略 job 的 effort、也不回報：run 照常以 agent 的預設值進行，不記錄 effort，對話串會出現「The runner did not confirm effort high (it may predate effort support); the agent used its default.」。更新 runner 後才會套用。
+
 ## 7. 委派與恢復
 
 ```mermaid

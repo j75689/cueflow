@@ -52,6 +52,20 @@ also restrict it in the agent's own settings or run it in a container ([deploy/r
 An agent that ends its turn at a refusal without another word has not finished: the task waits for a human, with the
 refused action in the thread.
 
+**Effort.** An agent's *Effort* is set through the ACP session option of category `thought_level` (claude-agent-acp and
+codex-acp offer it as a select), after the model, from the levels the agent lists once the model is set, and before the
+permission mode. The level is matched by value, then by name, in any case. A level the agent doesn't offer fails the run
+and lists the available ones ("effort "max" is not offered by this agent for this model; available: low, medium,
+high"); an agent or model without the option fails with "this agent offers no effort setting for this model; leave
+Effort blank". An agent that confirms another level than the one set fails the run too ("effort "high" was set but the
+agent confirmed "low""). Blank sets nothing. The run records the level the agent confirmed. On a runner, the runner's
+`efforts` pin wins ([runner-image.md](runner-image.md)); a runner from before effort support ignores it (see
+[agentic-flow.md](agentic-flow.md#65-effort)).
+
+Claude Code's own `CLAUDE_CODE_EFFORT_LEVEL` would win over that level without the run showing it, so an agent with an
+effort doesn't get the variable, whether it comes from the machine, the connector or `runner.json`; with a blank effort
+it is passed on. CueFlow can't see it in the `env` block of Claude Code's `settings.json`: remove it there.
+
 **Environment.** An external agent, and a stdio MCP server (`mcp_server` connector), on the CueFlow host or on a
 runner, inherits the host's environment without CueFlow's own settings: every `CUEFLOW_*` and `DATABASE_*`
 variable is left out, which covers the secret key, the database URLs, the admin and MCP tokens and their

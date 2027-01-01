@@ -52,6 +52,9 @@ type Request struct {
 	Messages  []Message
 	Tools     []Tool
 	MaxTokens int
+	// Effort is the thinking effort the agent asks for; "" = the connector's own setting (Efforter),
+	// else the provider's default.
+	Effort string
 }
 
 type Usage struct {
@@ -76,6 +79,16 @@ type Response struct {
 type ContextWindower interface {
 	ContextWindow(ctx context.Context) int64
 }
+
+// Efforter is implemented by connectors with an effort setting of their own, the one a request
+// without an Effort gets ("" = none: the provider's default).
+type Efforter interface {
+	Effort() string
+}
+
+// ErrUnsupportedEffort is wrapped by a connector's Chat error when it knows, before calling, that the
+// requested effort isn't one of its levels. The message lists the levels; the run isn't retried.
+var ErrUnsupportedEffort = errors.New("unsupported effort")
 
 // Chatter is implemented by every LLM connector.
 type Chatter interface {

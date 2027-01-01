@@ -89,6 +89,7 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
   "commands": { "gemini": "gemini --acp", "custom": "/usr/local/bin/my-acp-server --stdio" },
   "auth_methods": { "custom": "oauth-personal" },
   "models": { "gemini": "gemini-2.5-pro" },
+  "efforts": { "codex": "medium" },
   "allow_presets": ["claude-code", "gemini"]
 }
 ```
@@ -96,6 +97,7 @@ agent 需要的東西要在 build 時裝好。執行時根檔案系統是唯讀�
 - `commands`：取代 preset 的啟動指令。
 - `auth_methods`：指定 ACP `authenticate` 的方法，給需要登入的 agent 用。
 - `models`：釘住模型，優先於伺服器要求的模型。
+- `efforts`：釘住思考強度（effort），透過 agent 的 `thought_level` 選項設定，優先於 agent 的 effort。
 - `allow_presets`：拒絕其他 agent 的任務。
 - `headers`：每個送往 CueFlow 的請求都會帶上，給放在 Cloudflare Access 後面的 CueFlow 用，見 [deploy/runner](../../deploy/runner/README.md#behind-cloudflare-access)（英文）。agent 拿不到這些 header。
 
@@ -133,11 +135,11 @@ scripts/check-agent-pins.sh cueflow:agents     # 映像裡的橋接器印出的�
 
 `scripts/check-agent-pins.sh [映像]` 預設檢查 `cueflow:agents`；要檢查 Runner 映像就傳入 `cueflow:runner`。CI 會跑這些 Go 測試，並對兩個映像各跑一次這個指令稿。
 
-新版本也可能改變 agent 會向 CueFlow 詢問哪些動作。`TestRealAgentsAskCueFlow` 用真的橋接器配假的模型執行，不需要帳號，檢查 CueFlow 的工具能用，而 shell 和改檔案會被拒絕。CI 會跑，也可以自己跑：
+新版本也可能改變 agent 會向 CueFlow 詢問哪些動作。`TestRealAgentsAskCueFlow` 用真的橋接器配假的模型執行，不需要帳號，檢查 CueFlow 的工具能用，而 shell 和改檔案會被拒絕。`TestRealAgentsSendTheEffort` 檢查 agent 的 effort 會經由 Claude Code 和 Codex 送到模型；新版 Codex 若不再列出測試用的模型，就在 `internal/e2e/realagents_test.go` 換一個。CI 兩個都會跑，也可以自己跑：
 
 ```bash
 npm install -g $(grep '^@agentclientprotocol/' internal/connectors/acpagent/pins.txt)
-CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgentsAskCueFlow ./internal/e2e/
+CUEFLOW_TEST_BACKEND=sqlite go test -count=1 -v -run TestRealAgents ./internal/e2e/
 ```
 
 `PATH` 上找不到的 agent 會跳過。Google Antigravity 也在測試範圍內，版本寫在 `.github/workflows/ci.yml`。

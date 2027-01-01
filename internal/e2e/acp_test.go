@@ -77,7 +77,16 @@ func (a *fakeAgent) NewSession(_ context.Context, p acp.NewSessionRequest) (acp.
 	a.mu.Lock()
 	a.mcpURL = p.McpServers[0].Http.Url
 	a.mu.Unlock()
-	return acp.NewSessionResponse{SessionId: "fake-session"}, nil
+	// Effort levels, set only for an agent with an effort (#206).
+	return acp.NewSessionResponse{SessionId: "fake-session", ConfigOptions: []acp.SessionConfigOption{fakeEffortOption("low")}}, nil
+}
+
+// fakeEffortOption is the agent's thought_level select, on current.
+func fakeEffortOption(current string) acp.SessionConfigOption {
+	cat := acp.SessionConfigOptionCategoryThoughtLevel
+	levels := acp.SessionConfigSelectOptionsUngrouped{{Value: "low", Name: "Low"}, {Value: "high", Name: "High"}}
+	return acp.SessionConfigOption{Select: &acp.SessionConfigOptionSelect{
+		Type: "select", Id: "reasoning", Name: "Effort", Category: &cat, CurrentValue: acp.SessionConfigValueId(current), Options: acp.SessionConfigSelectOptions{Ungrouped: &levels}}}
 }
 
 func (a *fakeAgent) Prompt(ctx context.Context, p acp.PromptRequest) (acp.PromptResponse, error) {
@@ -216,6 +225,10 @@ func (a *fakeAgent) ResumeSession(context.Context, acp.ResumeSessionRequest) (ac
 	return acp.ResumeSessionResponse{}, nil
 }
 func (a *fakeAgent) SetSessionConfigOption(context.Context, acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
+	// CUEFLOW_FAKE_ACP_EFFORT is the level the agent confirms, whatever was set.
+	if v := os.Getenv("CUEFLOW_FAKE_ACP_EFFORT"); v != "" {
+		return acp.SetSessionConfigOptionResponse{ConfigOptions: []acp.SessionConfigOption{fakeEffortOption(v)}}, nil
+	}
 	return acp.SetSessionConfigOptionResponse{}, nil
 }
 func (a *fakeAgent) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {

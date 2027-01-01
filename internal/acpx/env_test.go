@@ -15,12 +15,14 @@ func TestAgentDoesNotInheritCueFlowSettings(t *testing.T) {
 	t.Setenv("CUEFLOW_ADMIN_TOKEN", "admin-token")
 	t.Setenv("CUEFLOW_FOO", "foo")
 	t.Setenv("ANTHROPIC_API_KEY", "provider-key")
-	out, err := command(connector.RuntimeLaunch{Command: "env", Env: []string{"CONNECTOR_SET=yes"}}, t.TempDir()).Output()
+	t.Setenv("UNSET_HOST", "host")
+	out, err := command(connector.RuntimeLaunch{Command: "env", Env: []string{"CONNECTOR_SET=yes", "UNSET_CONNECTOR=connector"},
+		Unset: []string{"UNSET_HOST", "UNSET_CONNECTOR"}}, t.TempDir()).Output()
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := "\n" + string(out)
-	for _, k := range []string{"CUEFLOW_SECRET_KEY=", "CUEFLOW_SECRET_KEY_FILE=", "DATABASE_URL=", "CUEFLOW_ADMIN_TOKEN=", "CUEFLOW_FOO="} {
+	for _, k := range []string{"CUEFLOW_SECRET_KEY=", "CUEFLOW_SECRET_KEY_FILE=", "DATABASE_URL=", "CUEFLOW_ADMIN_TOKEN=", "CUEFLOW_FOO=", "UNSET_HOST=", "UNSET_CONNECTOR="} {
 		if strings.Contains(env, "\n"+k) {
 			t.Errorf("the agent sees %s", k)
 		}

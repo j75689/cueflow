@@ -6,6 +6,7 @@
 package anthropic
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +14,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,13 +45,16 @@ var fallbackModels = map[string]bool{
 
 const clientFallbackModel = "claude-opus-4-8"
 
+// efforts are the levels of output_config.effort, offered on the connector and checked for an agent's.
+var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 // oauthBeta must accompany Claude API requests authenticated with an OAuth access token.
 const oauthBeta = sdk.AnthropicBeta("oauth-2025-04-20")
 
 func commonFields(modelDefault, modelHelp string) []connector.Field {
 	return []connector.Field{
 		{Key: "model", Label: "Model", Type: connector.FieldString, Default: modelDefault, Help: modelHelp},
-		{Key: "effort", Label: "Effort", Type: connector.FieldSelect, Options: []string{"low", "medium", "high", "xhigh", "max"}, Default: "high"},
+		{Key: "effort", Label: "Effort", Type: connector.FieldSelect, Options: efforts, Default: "high"},
 		{Key: "max_tokens", Label: "Max output tokens", Type: connector.FieldNumber, Default: 16000},
 		{Key: "refusal_fallback", Label: "Refusal fallback", Type: connector.FieldBool, Default: true,
 			Help: "If a request is declined by a safety classifier, re-serve it with a fallback model"},
@@ -250,6 +255,9 @@ func newVertex(cfg connector.Config, env connector.Env) (connector.Instance, err
 
 func (c *Client) Model() string { return c.model }
 
+// Effort is the connector's effort, for a request without one.
+func (c *Client) Effort() string { return c.effort }
+
 func (c *Client) Test(ctx context.Context) (*connector.TestResult, error) {
 	resp, err := c.Chat(ctx, llm.Request{
 		Messages:  []llm.Message{{Role: llm.RoleUser, Content: "Reply with the single word: pong"}},
@@ -371,8 +379,11 @@ func (c *Client) Chat(ctx context.Context, req llm.Request) (*llm.Response, erro
 			params.System[0].CacheControl = sdk.NewBetaCacheControlEphemeralParam()
 		}
 	}
-	if c.effort != "" {
-		params.OutputConfig = sdk.BetaOutputConfigParam{Effort: sdk.BetaOutputConfigEffort(c.effort)}
+	if effort := cmp.Or(req.Effort, c.effort); effort != "" {
+		if !slices.Contains(efforts, effort) {
+			return nil, fmt.Errorf("anthropic: %w %q: Claude offers %s", llm.ErrUnsupportedEffort, effort, strings.Join(efforts, ", "))
+		}
+		params.OutputConfig = sdk.BetaOutputConfigParam{Effort: sdk.BetaOutputConfigEffort(effort)}
 	}
 	for _, t := range req.Tools {
 		params.Tools = append(params.Tools, sdk.BetaToolUnionParam{OfTool: toolParam(t)})

@@ -60,6 +60,8 @@ type Config struct {
 	AuthMethods map[string]string `json:"auth_methods,omitempty"`
 	// Models pins the model per preset; it wins over what the server asks for.
 	Models map[string]string `json:"models,omitempty"`
+	// Efforts pins the thinking effort per preset; it wins over what the server asks for.
+	Efforts map[string]string `json:"efforts,omitempty"`
 	// Env is added to every agent process's environment (credentials can live here).
 	Env map[string]string `json:"env,omitempty"`
 	// DenyWeb refuses the agent's web fetch/search tools whatever the server asks for.
@@ -769,7 +771,7 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 
 	req := runnerapi.CompleteRequest{
 		StopReason: string(res.StopReason), FinalText: res.FinalText, Refused: res.Refused, AgentName: res.AgentName,
-		ToolCalls: res.ToolCalls, TimedOut: res.TimedOut, Canceled: res.Canceled,
+		ToolCalls: res.ToolCalls, TimedOut: res.TimedOut, Canceled: res.Canceled, Effort: res.Effort,
 	}
 	if res.Usage != nil {
 		req.InputTokens, req.OutputTokens = res.Usage.InputTokens, res.Usage.OutputTokens
@@ -858,7 +860,7 @@ func (r *Runner) execute(ctx context.Context, job runnerapi.Job, sk *sink) acpdr
 	return acpdrive.Run(ctx, acpdrive.Params{
 		Launch: launch, AuthMethod: auth, AllowWeb: allowWeb, AllowHost: r.cfg.AllowShell, Dir: dir,
 		MCPURL: mcpURL, Prompt: job.Prompt, Sink: sk, CredentialHint: hint,
-		Model: cmp.Or(r.cfg.Models[job.Preset], job.Model),
+		Model: cmp.Or(r.cfg.Models[job.Preset], job.Model), Effort: cmp.Or(r.cfg.Efforts[job.Preset], job.Effort),
 	})
 }
 

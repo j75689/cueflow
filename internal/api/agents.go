@@ -59,6 +59,7 @@ type agentBody struct {
 	ToolConnectorIDs   *[]uuid.UUID `json:"tool_connector_ids"`
 	ActionConnectorIDs *[]uuid.UUID `json:"action_connector_ids"`
 	Language           *string      `json:"language"`
+	Effort             *string      `json:"effort"`
 	Platforms          *[]string    `json:"platforms"`
 	MaxTurns           *int         `json:"max_turns"`
 	AutoHandOff        *bool        `json:"auto_handoff"`
@@ -71,7 +72,7 @@ func (b *agentBody) apply(a *store.Agent) {
 		dst *string
 		src *string
 	}{{&a.Name, b.Name}, {&a.Slug, b.Slug}, {&a.Avatar, b.Avatar}, {&a.Role, b.Role}, {&a.Description, b.Description},
-		{&a.Instructions, b.Instructions}, {&a.Language, b.Language}} {
+		{&a.Instructions, b.Instructions}, {&a.Language, b.Language}, {&a.Effort, b.Effort}} {
 		if f.src != nil {
 			*f.dst = *f.src
 		}
