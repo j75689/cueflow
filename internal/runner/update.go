@@ -337,8 +337,8 @@ func (u *updater) abandon(reason string) {
 	go u.flush(reportTries)
 }
 
-// rollback puts the previous binary back and runs it; it returns only if that failed, and then leaves the failure
-// for flush to report. The caller holds u.mu.
+// rollback puts the previous binary back and runs it; it returns only if that failed, and then records the
+// failure in Unsent without sending it: flush drops it, since this process runs the target. The caller holds u.mu.
 func (u *updater) rollback(reason string) error {
 	if u.rec.Error != "" {
 		reason += "; last error: " + u.rec.Error

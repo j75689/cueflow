@@ -1148,6 +1148,28 @@ func TestUpdateRollbackDropsAnEarlierStartError(t *testing.T) {
 	}
 }
 
+// When the previous binary cannot be put back on the third start, the new version keeps running and the update
+// ends failed, not tried again.
+func TestUpdateRollbackRestoreFails(t *testing.T) {
+	b := newUpdateBox(t, "9.9.9", updateBinary, &updateServer{})
+	b.swapped(t, "9.9.9", maxStarts-1)
+	if err := os.Remove(b.exe + ".prev"); err != nil {
+		t.Fatal(err)
+	}
+	u, err := countStart(b.statePath, b.exe, "9.9.9", slog.New(slog.DiscardHandler))
+	if u != nil || err == nil || !strings.Contains(err.Error(), "restore the previous binary") {
+		t.Fatalf("countStart = %v, %v", u, err)
+	}
+	rec := b.record(t)
+	if rec.Phase != "" || !slices.Contains(rec.Failed, "9.9.9 req-1") || rec.Unsent == nil ||
+		rec.Unsent.State != runnerapi.UpdateFailed || !strings.Contains(rec.Unsent.Error, "could not be restored") {
+		t.Fatalf("after the failed rollback: %+v", rec)
+	}
+	if b.file(t, "bin/cueflow") != "new binary" {
+		t.Fatalf("executable %q", b.file(t, "bin/cueflow"))
+	}
+}
+
 // A new version that dies after the start is counted but before a claim is answered, on every start, is rolled
 // back on its third. The runner runs in a child process (this test binary again), which exits.
 func TestUpdateRolledBackAfterEarlyExits(t *testing.T) {
