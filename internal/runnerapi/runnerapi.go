@@ -145,7 +145,10 @@ type Job struct {
 	// to a command on its own machine and may refuse it.
 	Preset string `json:"preset"`
 	// Model is the model to ask the agent for (id or name); blank keeps the agent's default.
-	Model  string `json:"model,omitempty"`
+	Model string `json:"model,omitempty"`
+	// Effort is the thinking effort to ask the agent for; blank keeps the agent's default. A runner
+	// from before this field ignores it, and then reports no effort.
+	Effort string `json:"effort,omitempty"`
 	Prompt string `json:"prompt"`
 	// MCPPath is CueFlow's per-run tool server; the runner prefixes the URL it registered with.
 	MCPPath        string `json:"mcp_path"`
@@ -184,4 +187,7 @@ type CompleteRequest struct {
 	Error    string `json:"error"`
 	TimedOut bool   `json:"timed_out"`
 	Canceled bool   `json:"canceled"`
+	// Effort is the level the agent confirmed for the job's effort (or the runner's pin); blank when
+	// none was set, or from a runner before this field.
+	Effort string `json:"effort,omitempty"`
 }

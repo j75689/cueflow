@@ -1,18 +1,26 @@
 package e2e
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/j75689/cueflow/internal/connector"
 	"github.com/j75689/cueflow/internal/llm"
+	"github.com/j75689/cueflow/internal/runner"
+	"github.com/j75689/cueflow/internal/runnerapi"
 	"github.com/j75689/cueflow/internal/store"
 )
 
@@ -232,5 +240,112 @@ func TestEffortOnACPAgent(t *testing.T) {
 	}
 	if _, r := run("max"); r.Effort != "" || r.Outcome != "error" || !strings.Contains(r.Error, `effort "max" is not offered by this agent for this model; available: low, high`) {
 		t.Fatalf("max: run effort %q, outcome %s, error %q", r.Effort, r.Outcome, r.Error)
+	}
+}
+
+// onlyRun is the task's only run and the payload of its runner job.
+func onlyRun(t *testing.T, e *env, task store.Task) (*store.AgentRun, string) {
+	t.Helper()
+	ctx := context.Background()
+	runs, _ := e.store.ListAgentRuns(ctx, task.ID)
+	if len(runs) != 1 {
+		t.Fatalf("runs: %d", len(runs))
+	}
+	job, err := e.store.RunnerJobForRun(ctx, runs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs[0], string(job.Payload)
+}
+
+// A runner_pool job carries the agent's effort (none when blank); the runner sets it, or its own pin
+// for the preset, and the run records what the runner reports.
+func TestEffortOnRunnerPool(t *testing.T) {
+	e := setup(t)
+	agent, cfg := runnerAgent(t, e)
+	cfg.Env = map[string]string{"CUEFLOW_FAKE_ACP": "1"}
+	serve := func(cfg runner.Config, title string) store.Task {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { _ = runner.New(&cfg, slog.New(slog.NewTextHandler(io.Discard, nil))).Loop(ctx, ctx) }()
+		task := newTask(t, e, title, &agent)
+		e.crew.RunPending(ctx, 3)
+		return task
+	}
+
+	task := serve(*cfg, "Blank")
+	if r, payload := onlyRun(t, e, task); r.Effort != "" || strings.Contains(payload, `"effort"`) || status(t, e, task) != store.TaskReview {
+		t.Fatalf("blank: run effort %q, job %s, task %s (%s)", r.Effort, payload, status(t, e, task), r.Error)
+	}
+
+	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high"}, nil)
+	task = serve(*cfg, "High")
+	if r, payload := onlyRun(t, e, task); r.Effort != "high" || !strings.Contains(payload, `"effort":"high"`) || status(t, e, task) != store.TaskReview {
+		t.Fatalf("high: run effort %q, job %s, task %s (%s)", r.Effort, payload, status(t, e, task), r.Error)
+	}
+
+	pinned := *cfg
+	pinned.Efforts = map[string]string{"custom": "low"}
+	task = serve(pinned, "Pinned")
+	if r, _ := onlyRun(t, e, task); r.Effort != "low" || status(t, e, task) != store.TaskReview {
+		t.Fatalf("pinned: run effort %q, task %s (%s)", r.Effort, status(t, e, task), r.Error)
+	}
+}
+
+// A runner from before effort support ignores the job's effort and reports none: the run records no
+// effort, and the thread says the effort wasn't confirmed.
+func TestEffortOnAnOldRunner(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent, cfg := runnerAgent(t, e) // this test plays the old runner itself
+	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high"}, nil)
+	post := func(path string, in, out any) {
+		t.Helper()
+		raw, _ := json.Marshal(in)
+		req, _ := http.NewRequest(http.MethodPost, cfg.URL+runnerapi.BasePath+path, bytes.NewReader(raw))
+		req.Header.Set("Authorization", "Bearer "+cfg.Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode == http.StatusOK && out != nil {
+			_ = json.NewDecoder(resp.Body).Decode(out)
+		}
+	}
+	task := newTask(t, e, "Old runner", &agent)
+	done := make(chan struct{})
+	go func() { e.crew.RunPending(ctx, 1); close(done) }()
+
+	var job runnerapi.Job
+	wait := 0
+	for deadline := time.Now().Add(10 * time.Second); job.ID == "" && time.Now().Before(deadline); {
+		post("/jobs/claim", runnerapi.ClaimRequest{Protocol: runnerapi.ProtocolVersion, Wait: &wait}, &job)
+		time.Sleep(100 * time.Millisecond)
+	}
+	if job.Effort != "high" {
+		t.Fatalf("job effort %q (id %q)", job.Effort, job.ID)
+	}
+	// What a runner without the field sends.
+	post("/jobs/"+job.ID+"/complete", map[string]any{"stop_reason": "end_turn", "final_text": "Done.", "agent_name": "old-agent 1.0"}, nil)
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run didn't finish")
+	}
+	r, _ := onlyRun(t, e, task)
+	if r.Effort != "" || r.Status == "FAILED" {
+		t.Fatalf("run: effort %q, status %s (%s)", r.Effort, r.Status, r.Error)
+	}
+	msgs, _ := e.store.TaskMessages(ctx, task.ID)
+	found := false
+	for _, m := range msgs {
+		found = found || m.Kind == "status" && m.Content == "The runner did not confirm effort high (it may predate effort support); the agent used its default."
+	}
+	if !found {
+		t.Fatal("no note in the thread")
 	}
 }
