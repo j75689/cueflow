@@ -229,7 +229,7 @@ Benefits:
 | Built-in run used its cloud delivery's time (below) | system message | `TODO`, continuing in a fresh run (up to 5 in a row, Auto-recover retries in between passed over, then `WAITING_HUMAN`) | SUCCEEDED (`continued`) |
 | Context ended any other way (the server stopped, a delivery's request was cut off) | system message (interrupted; reply to continue) | `WAITING_HUMAN` | FAILED |
 | Process restart, lease expired | system message (explaining the interruption) | `WAITING_HUMAN` | FAILED |
-| Transient failure (LLM or connection error, runner lost or not picked up, opaque runner/ACP error, interrupted, lease expired) with **Auto-recover** on (§6.4) | the usual system message, then "Auto-recover k of n: a fresh run starts in …" | `TODO`, claimable after a backoff | FAILED (`retry`) |
+| Transient failure (LLM or connection error, runner lost or not picked up, opaque runner/ACP error other than an effort or model the agent doesn't offer, interrupted, lease expired) with **Auto-recover** on (§6.4) | the usual system message, then "Auto-recover k of n: a fresh run starts in …" | `TODO`, claimable after a backoff | FAILED (`retry`) |
 | The same, past the agent's Auto-recover limit | the usual system message, then "Auto-recover gave up after n attempts in a row" | `WAITING_HUMAN` | FAILED |
 
 **Cloud deliveries** (`CUEFLOW_QUEUE=cloudtasks`): a run works inside one Cloud Tasks delivery, an HTTP
@@ -291,7 +291,8 @@ page: open the agent and fill in **Auto-recover** (the field is not shown for an
 built-in model call failed (other than a full context window; 4xx errors included for now), a runner job was lost,
 stopped responding or wasn't picked up within the queue timeout, a runner or ACP agent ended with an error, the
 run was interrupted (server stopped, delivery cut off) or its lease expired. Not transient: the turn budget, a full
-context window, the model's output limit, an external agent's timeout or refusal, configuration errors, and a human stop.
+context window, the model's output limit, an external agent's timeout or refusal, an effort or model an ACP agent
+doesn't offer (§6.5), configuration errors, and a human stop.
 
 - The task goes back to `TODO` with `tasks.retry_at` set: the claim skips it until then. The backoff is 30s and
   doubles per attempt, capped at 10 minutes. The fresh run starts from the task, its thread and files, like any run
@@ -331,8 +332,12 @@ connector's (built-in only), the provider's or CLI's default.
 
 A level is never swapped for another. The run records the effort it used next to the model (task page, `AgentRun.effort`):
 the level resolved for a built-in run once a model call succeeded with it, the one the ACP agent confirmed. A run whose
-level fails is not auto-recovered when the connector knew before calling (`anthropic`); a provider's 400 counts as a
-failed call (§6.4). Effort changes nothing about tools, approvals or publishing.
+level fails is not auto-recovered when the connector knew before calling (`anthropic`), nor on `acp_agent` and
+`runner_pool` when the agent doesn't offer the level or the model, or confirms another level: on `acp_agent` each fails
+the same way on every run. On `runner_pool` the runner that ran the job judges it, with its own agent version and
+Models/Efforts pin, and the task goes to `WAITING_HUMAN` without trying another runner in the pool; if its runners
+differ, align them or pick a model and level every runner offers. A provider's 400, and an ACP agent's error from the
+request that sets the level, count as a failed call (§6.4). Effort changes nothing about tools, approvals or publishing.
 
 - **GPT-5.6 on the `openai` connector**: CueFlow calls Chat Completions with function tools, where these models refuse
   any effort but `none` ("Function tools with reasoning_effort are not supported for gpt-5.6-sol in
@@ -344,6 +349,9 @@ failed call (§6.4). Effort changes nothing about tools, approvals or publishing
   existing row, so nothing changes until you set it. A runner from before this version ignores the job's effort and
   reports none: the run goes ahead at the agent's default, records no effort, and the thread says "The runner did not
   confirm effort high (it may predate effort support); the agent used its default." Update the runner to apply it.
+  A runner from before this fix reports a level or model its agent doesn't offer like any other error, so with
+  Auto-recover on that run is retried as before; the runner protocol is unchanged, and a newer runner works with an
+  older server the same way.
 
 ## 7. Delegation and resumption
 

@@ -777,7 +777,7 @@ func (r *Runner) runJob(claims, jobs context.Context, job runnerapi.Job) {
 		req.InputTokens, req.OutputTokens = res.Usage.InputTokens, res.Usage.OutputTokens
 	}
 	if res.Err != nil {
-		req.Error = res.Err.Error()
+		req.Error, req.Permanent = res.Err.Error(), res.Permanent
 	}
 	for attempt := 0; attempt < 3; attempt++ {
 		err := r.cfg.post(fctx, "/jobs/"+job.ID+"/complete", req, nil, true)

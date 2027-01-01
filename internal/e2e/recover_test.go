@@ -535,6 +535,38 @@ func TestAutoRecoverRunnerNotPickedUp(t *testing.T) {
 	}
 }
 
+// A runner that claims the work and then stops responding (its job's lease lapses) is retried.
+func TestAutoRecoverRunnerLost(t *testing.T) {
+	e := setup(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	agent, cfg := runnerAgent(t, e) // this test plays the runner itself
+	e.do("PATCH", "/agents/"+agent.ID.String(), map[string]any{"effort": "high", "auto_recover": 3}, nil)
+	post := runnerPost(t, cfg)
+	task := newTask(t, e, "Lost", &agent)
+	done := make(chan struct{})
+	go func() { e.crew.RunPending(ctx, 1); close(done) }()
+
+	job := claimJob(t, post)
+	if job.ID == "" {
+		t.Fatal("no job")
+	}
+	if _, err := e.db.Update(ctx, "runner_jobs", map[string]any{"lease_until": time.Now().Add(-time.Minute)}, map[string]any{"id": job.ID}); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the run didn't finish")
+	}
+	if r, _ := onlyRun(t, e, task); r.Outcome != "retry" || r.Error != `runner "box" stopped responding` || status(t, e, task) != store.TaskTodo {
+		t.Fatalf("run outcome %s, task %s (%s)", r.Outcome, status(t, e, task), r.Error)
+	}
+	if thread := taskMessages(t, e, task.ID.String()); !strings.Contains(thread, "Auto-recover 1 of 3") {
+		t.Fatalf("thread:\n%s", thread)
+	}
+}
+
 // The limit is 0..10, kept by the store and the database, and travels with a team template.
 func TestAutoRecoverSetting(t *testing.T) {
 	e, team := crewSetup(t)

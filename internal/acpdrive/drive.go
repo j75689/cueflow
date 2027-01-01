@@ -8,6 +8,7 @@ package acpdrive
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -137,6 +138,21 @@ func choiceValues(choices []modelChoice) string {
 	return strings.Join(values, ", ")
 }
 
+// ErrNotOffered is behind a model or effort the agent doesn't offer (or confirms differently): the
+// same agent fails it again on every run, so such a run is not retried. An error from the set request
+// itself is not one, as it may pass.
+var ErrNotOffered = errors.New("not offered by the agent")
+
+// notOffered is an ErrNotOffered with its own text.
+type notOffered struct{ msg string }
+
+func (e notOffered) Error() string { return e.msg }
+func (notOffered) Unwrap() error   { return ErrNotOffered }
+
+func notOfferedf(format string, args ...any) error {
+	return notOffered{fmt.Sprintf(format, args...)}
+}
+
 // pickModel resolves what the user typed to one of the agent's model values.
 func pickModel(choices []modelChoice, want string) (string, bool) {
 	for _, c := range choices {
@@ -156,11 +172,11 @@ func pickModel(choices []modelChoice, want string) (string, bool) {
 func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.NewSessionResponse, want string) ([]acp.SessionConfigOption, error) {
 	id, choices, ok := modelOption(sess.ConfigOptions)
 	if !ok {
-		return nil, fmt.Errorf("this agent does not let clients choose a model; leave Model blank")
+		return nil, notOfferedf("this agent does not let clients choose a model; leave Model blank")
 	}
 	value, found := pickModel(choices, want)
 	if !found {
-		return nil, fmt.Errorf("model %q is not offered by this agent; available: %s", want, choiceValues(choices))
+		return nil, notOfferedf("model %q is not offered by this agent; available: %s", want, choiceValues(choices))
 	}
 	resp, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
 		ConfigId: acp.SessionConfigId(id), SessionId: sess.SessionId, Value: acp.SessionConfigValueId(value)}})
@@ -173,11 +189,11 @@ func selectModel(ctx context.Context, conn *acp.ClientSideConnection, sess acp.N
 func selectEffort(ctx context.Context, conn *acp.ClientSideConnection, session acp.SessionId, opts []acp.SessionConfigOption, want string) (string, error) {
 	id, choices, _, ok := effortOption(opts)
 	if !ok {
-		return "", fmt.Errorf("this agent offers no effort setting for this model; leave Effort blank")
+		return "", notOfferedf("this agent offers no effort setting for this model; leave Effort blank")
 	}
 	value, found := pickModel(choices, want)
 	if !found {
-		return "", fmt.Errorf("effort %q is not offered by this agent for this model; available: %s", want, choiceValues(choices))
+		return "", notOfferedf("effort %q is not offered by this agent for this model; available: %s", want, choiceValues(choices))
 	}
 	resp, err := conn.SetSessionConfigOption(ctx, acp.SetSessionConfigOptionRequest{ValueId: &acp.SetSessionConfigOptionValueId{
 		ConfigId: acp.SessionConfigId(id), SessionId: session, Value: acp.SessionConfigValueId(value)}})
@@ -186,7 +202,7 @@ func selectEffort(ctx context.Context, conn *acp.ClientSideConnection, session a
 	}
 	if _, _, current, ok := effortOption(resp.ConfigOptions); ok && current != "" {
 		if !strings.EqualFold(current, value) {
-			return "", fmt.Errorf("effort %q was set but the agent confirmed %q", value, current)
+			return "", notOfferedf("effort %q was set but the agent confirmed %q", value, current)
 		}
 		return current, nil
 	}
@@ -274,6 +290,8 @@ type Result struct {
 	Killed bool
 	// Effort is the level the agent confirmed for Params.Effort; "" when none was set.
 	Effort string
+	// Permanent means Err is one a retry would hit again: a model or effort the agent doesn't offer.
+	Permanent bool
 }
 
 // claudeEffortEnv is Claude Code's effort variable. It wins over the level set on the session, while
@@ -309,6 +327,7 @@ func Run(ctx context.Context, p Params) Result {
 	}
 	defer proc.Close(5 * time.Second)
 	fail := func(step string, err error) {
+		res.Permanent = errors.Is(err, ErrNotOffered)
 		msg := fmt.Sprintf("%s: %v", step, err)
 		if strings.Contains(strings.ToLower(err.Error()), "auth") {
 			if p.CredentialHint != "" {

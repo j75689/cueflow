@@ -1,6 +1,10 @@
 package runnerapi
 
-import "testing"
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
 
 func TestCompareVersion(t *testing.T) {
 	for _, c := range []struct {
@@ -41,5 +45,22 @@ func TestReportableUpdateState(t *testing.T) {
 		if ReportableUpdateState(s) {
 			t.Errorf("%q must not be reportable", s)
 		}
+	}
+}
+
+// Permanent is left out unless set, so a completion looks as it did to a server from before the field,
+// and a runner from before it reads as not permanent: retried.
+func TestCompleteRequestPermanent(t *testing.T) {
+	raw, _ := json.Marshal(CompleteRequest{Error: "agent process exited"})
+	if strings.Contains(string(raw), "permanent") {
+		t.Fatalf("a transient failure sends %s", raw)
+	}
+	raw, _ = json.Marshal(CompleteRequest{Error: "select effort: ...", Permanent: true})
+	if !strings.Contains(string(raw), `"permanent":true`) {
+		t.Fatalf("a permanent failure sends %s", raw)
+	}
+	var old CompleteRequest
+	if err := json.Unmarshal([]byte(`{"stop_reason":"","error":"select effort: ..."}`), &old); err != nil || old.Permanent {
+		t.Fatalf("an old runner's report: %+v, %v", old, err)
 	}
 }
