@@ -272,11 +272,15 @@ func countStart(statePath, exe, version string, log *slog.Logger) (*updater, err
 	return u, nil
 }
 
-// keepStartError records err, which ended this start of the new binary, for the rollback to report.
+// keepStartError records err, which ended this start of the new binary, for the rollback to report; nil (this
+// start read its config) clears an earlier start's error, which no longer applies.
 func (u *updater) keepStartError(err error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	u.rec.Error = err.Error()
+	u.rec.Error = ""
+	if err != nil {
+		u.rec.Error = err.Error()
+	}
 	u.save()
 }
 

@@ -1098,6 +1098,56 @@ func TestUpdateRolledBackWhenConfigFails(t *testing.T) {
 	}
 }
 
+// A start that reads its config clears the error an earlier start left, so the rollback it then gets does not
+// blame a config that is fine now. Each start runs in a child process (this test binary again).
+func TestUpdateRollbackDropsAnEarlierStartError(t *testing.T) {
+	if dir := os.Getenv("CUEFLOW_TEST_START_ERROR_DIR"); dir != "" {
+		// CueFlow never answers a claim.
+		srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }))
+		cfg, body := filepath.Join(dir, "runner.json"), `{"url":"`+srv.URL+`","token":"t"}`
+		if os.Getenv("CUEFLOW_TEST_START_ERROR_BAD") != "" {
+			body = `{"url":"https://x"}`
+		}
+		if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+			panic(err)
+		}
+		confirmWithin = 300 * time.Millisecond
+		executable = func() (string, error) { return filepath.Join(dir, "bin", "cueflow"), nil }
+		execve = func(path string, _ []string) error {
+			fmt.Println("exec", path)
+			os.Exit(0)
+			return nil
+		}
+		err := Main([]string{"run", "--config", cfg}, "9.9.9")
+		fmt.Println("runner returned:", err)
+		os.Exit(3)
+	}
+
+	b := newUpdateBox(t, "9.9.9", updateBinary, &updateServer{})
+	b.swapped(t, "9.9.9", 0)
+	start := func(bad bool) (*exec.Cmd, []byte) {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestUpdateRollbackDropsAnEarlierStartError$")
+		cmd.Env = append(os.Environ(), "CUEFLOW_TEST_START_ERROR_DIR="+b.dir)
+		if bad {
+			cmd.Env = append(cmd.Env, "CUEFLOW_TEST_START_ERROR_BAD=1")
+		}
+		out, _ := cmd.CombinedOutput()
+		return cmd, out
+	}
+	cmd, out := start(true)
+	if rec := b.record(t); cmd.ProcessState.ExitCode() != 3 || rec.Starts != 1 || !strings.Contains(rec.Error, "missing url or token") {
+		t.Fatalf("start 1 with a bad config: %+v\n%s", rec, out)
+	}
+	cmd, out = start(false)
+	rec := b.record(t)
+	if cmd.ProcessState.ExitCode() != 0 || !strings.Contains(string(out), "exec "+b.exe) {
+		t.Fatalf("start 2 was not rolled back: %+v\n%s", rec, out)
+	}
+	if rec.Phase != phaseRolledBack || rec.Starts != 2 || rec.Error != "v9.9.9 got no claim answered within 300ms" {
+		t.Fatalf("after start 2: %+v", rec)
+	}
+}
+
 // A new version that dies after the start is counted but before a claim is answered, on every start, is rolled
 // back on its third. The runner runs in a child process (this test binary again), which exits.
 func TestUpdateRolledBackAfterEarlyExits(t *testing.T) {

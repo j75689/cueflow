@@ -423,10 +423,10 @@ func run(args []string, version string) error {
 		}
 	}
 	c, err := LoadConfig(*cfgPath)
+	if counted != nil {
+		counted.keepStartError(err)
+	}
 	if err != nil {
-		if counted != nil {
-			counted.keepStartError(err)
-		}
 		return err
 	}
 	if *conc > 0 {
