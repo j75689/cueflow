@@ -22,9 +22,32 @@ CueFlow 對外的一切都是 connector：發布器、資料來源、搜尋引�
 | Amazon Bedrock 上的 Claude | Bedrock API key · AWS access key + secret（+ session token）· AWS profile · 或留空，使用預設的 AWS 憑證鏈（環境變數、`~/.aws`、IAM role） |
 | Google Vertex AI 上的 Claude | 服務帳號金鑰 JSON · 或留空，使用 Application Default Credentials |
 | Google Vertex AI 上的 Gemini | 同上（例如 `gcloud auth application-default login`）。需要已開啟計費的 GCP 專案；費用由 GCP 計算，不吃 Google AI 訂閱額度 |
-| OpenAI 相容 | API key（Bearer；Azure 用 `api-key` header）· 給閘道用的自訂 header · 本機服務不需要。預設值：OpenAI、OpenRouter、Azure OpenAI、DeepSeek、Ollama、vLLM、LocalAI |
+| OpenAI 相容 | API key（Bearer；Azure 用 `api-key` header）· 給閘道用的自訂 header · 本機服務不需要。預設值：OpenAI、OpenRouter、Azure OpenAI、DeepSeek、Ollama、vLLM、LocalAI。**API** 欄位決定呼叫哪個端點：`auto`（預設）對 OpenAI 官方網址與 Azure 的 v1 端點用 Responses API，其他都用 Chat Completions。Azure 的舊版端點（有填 API version）只能用 Chat Completions |
 
 在 UI 填的憑證會依 connector 分別加密保存（AES-256-GCM，綁定 connector 那一列資料），優先於伺服器環境變數。Docker 想改用環境變數或憑證檔，見 `deploy/.env.example` 與 `deploy/docker-compose.yml` 裡註解掉的 `volumes:` 範例。
+
+## OpenAI connector 的 API 欄位
+
+`openai` connector 的 **API** 欄位（connector 設定裡的 `api`，預設 `auto`，空白視為 `auto`）決定呼叫哪個端點：
+
+| 值 | 呼叫 | 時機 |
+|---|---|---|
+| `auto` | `/responses` 或 `/chat/completions` | provider 為 `openai` 且 base URL 空白或在 `api.openai.com`（含 `eu.api.openai.com` 這類區域網址），以及 `azure` 且 API version 空白（v1 端點）時用 `/responses`；provider 為 `openai` 但 base URL 是其他網址、Azure 有填 API version、OpenRouter、DeepSeek、Ollama、vLLM、LocalAI 與 `openai_compatible` 用 `/chat/completions` |
+| `chat` | `/chat/completions` | 一律 |
+| `responses` | `/responses` | 一律。Azure 有填 API version 時會被拒絕：請清空版本 |
+
+`gemini_vertex` 一律用 Chat Completions。其他的值都會被拒絕（`"API" must be one of auto, chat, responses`）。這個值存在 connector 的設定裡，不需要 migration。
+
+想在相容服務或閘道上使用 Responses API，把 **API** 設為 `responses`；該服務必須實作 `/responses`。
+
+**升級：**這個欄位出現之前存下的 connector 沒有 `api`，等同 `auto`。升級後，既有直接連到 OpenAI 的 connector，以及 API version 空白的 Azure connector，會改呼叫 `/responses`，不再是 `/chat/completions`。想維持舊的行為，把 **API** 設為 `chat`。你自己的閘道或伺服器仍用 `/chat/completions`，即使存成 provider `openai` 也一樣。升級後請跑一次 **Test**：它現在在兩種 API 上都會帶一個工具和 connector 的 Effort，和 run 一樣。
+
+connector 在 `/responses` 上會要求加密的 reasoning，不做推理的模型可能會拒絕（「Encrypted content is not supported with this model.」）。這時 connector 會拿掉這個要求重送一次，在重新建立之前都不再要求。
+
+疑難排解：
+
+- **API** 設為 `responses` 時，或在 Azure 的 v1 端點上，Test 或 run 出現 `llm: HTTP 404` 錯誤：確認伺服器有實作 `/responses`；沒有的話，把 **API** 設為 `chat`。
+- Azure：`the Responses API needs Azure's v1 endpoint: clear the API version` 會讓 Test 失敗，connector 仍可儲存。請使用 `https://<resource>.openai.azure.com/openai/v1` 這個 base URL 並讓 API version 留空，或在舊版端點上把 **API** 設為 `chat`（或 `auto`）。
 
 ## MCP 伺服器的標頭
 

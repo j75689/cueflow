@@ -25,11 +25,34 @@ their forms are generated from the plugin's config schema. To write a new one, s
 | Claude on Amazon Bedrock | Bedrock API key · AWS access key + secret (+ session token) · AWS profile · or blank to use the default AWS credential chain (env vars, `~/.aws`, IAM role) |
 | Claude on Google Vertex AI | Service account key JSON · or blank to use Application Default Credentials |
 | Gemini on Google Vertex AI | Same as above (for example `gcloud auth application-default login`). Needs a GCP project with billing enabled; billed by GCP, not by Google AI subscriptions |
-| OpenAI-compatible | API key (Bearer; `api-key` header for Azure) · extra headers for gateways · none for local servers. Presets: OpenAI, OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI |
+| OpenAI-compatible | API key (Bearer; `api-key` header for Azure) · extra headers for gateways · none for local servers. Presets: OpenAI, OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI. The **API** field picks the endpoint: `auto` (default) uses the Responses API for OpenAI's own address and Azure's v1 endpoint and Chat Completions for the rest. Azure's legacy endpoint (with an API version) is Chat Completions only |
 
 Credentials entered in the UI are encrypted per connector (AES-256-GCM, bound to the connector row) and win
 over server environment variables. For environment variables or credential files in Docker, see
 `deploy/.env.example` and the commented `volumes:` example in `deploy/docker-compose.yml`.
+
+## OpenAI connector: API
+
+The `openai` connector's **API** field (`api` in the connector config, default `auto`; blank is `auto`) picks the endpoint:
+
+| Value | Calls | When |
+|---|---|---|
+| `auto` | `/responses` or `/chat/completions` | `/responses` for provider `openai` with the base URL blank or at `api.openai.com` (regional hosts such as `eu.api.openai.com` included), and for `azure` with a blank API version (the v1 endpoint); `/chat/completions` for provider `openai` with any other base URL, Azure with an API version, OpenRouter, DeepSeek, Ollama, vLLM, LocalAI and `openai_compatible` |
+| `chat` | `/chat/completions` | Always |
+| `responses` | `/responses` | Always. Azure with an API version is refused: clear the version |
+
+`gemini_vertex` always uses Chat Completions. Any other value is refused (`"API" must be one of auto, chat, responses`). The value is part of the connector's config, so there is no migration.
+
+To use the Responses API on a compatible server or a gateway, set **API** to `responses`; the server has to implement `/responses`.
+
+**Upgrading:** a connector saved before this field existed has no `api`, so it is `auto`. After the upgrade, an existing connector to OpenAI itself, and an Azure one with a blank API version, calls `/responses` instead of `/chat/completions`. Set **API** to `chat` to keep the old behaviour. A gateway or server of your own stays on `/chat/completions`, also when it is saved as provider `openai`. Run **Test** after upgrading: it now sends a tool and the connector's Effort on either API, as a run does.
+
+Models that don't reason may refuse the encrypted reasoning the connector asks for on `/responses` ("Encrypted content is not supported with this model."). The connector then sends the call again without asking, and doesn't ask again until it is rebuilt.
+
+Troubleshooting:
+
+- Test or a run fails with an `llm: HTTP 404` error with **API** set to `responses`, or on an Azure v1 endpoint: check that the server implements `/responses`; if not, set **API** to `chat`.
+- Azure: `the Responses API needs Azure's v1 endpoint: clear the API version` makes Test fail; the connector still saves. Use the `https://<resource>.openai.azure.com/openai/v1` base URL with the API version blank, or set **API** to `chat` (or `auto`) for the legacy endpoint.
 
 ## MCP server headers
 
