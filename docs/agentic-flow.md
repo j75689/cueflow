@@ -343,12 +343,12 @@ request that sets the level, count as a failed call (§6.4). Effort changes noth
   with most efforts ("Function tools with reasoning_effort are not supported for gpt-5.6-sol in /v1/chat/completions"),
   and some GPT-6 models refuse them with a blank effort too (see
   [Microsoft's table](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/reasoning)). So the connector's
-  **API** field, `auto` by default, uses the Responses API for OpenAI and Azure's v1 endpoint, where tools and an effort
+  **API** field, `auto` by default, uses the Responses API for OpenAI (`api.openai.com`) and Azure's v1 endpoint, where tools and an effort
   work together. The reasoning items each answer returns go back unchanged on the run's next call, encrypted, and
   nothing is stored at the provider. A connector set to `chat`, Azure's legacy endpoint (with an API version) and the
   compatible servers stay on Chat Completions, where the limit above still applies. The connector's test sends a tool
   and the connector's effort, so it catches this.
-- **Upgrading the `openai` connector**: no migration; a connector without the **API** field is `auto`. After the upgrade, existing `openai` connectors and Azure ones with a blank API version call `/responses` instead of `/chat/completions`. Set **API** to `chat` to keep Chat Completions, which a gateway without `/responses` needs. See [builtin-connectors.md](builtin-connectors.md#openai-connector-api).
+- **Upgrading the `openai` connector**: no migration; a connector without the **API** field is `auto`. After the upgrade, existing connectors to OpenAI itself (provider `openai`, base URL blank or at `api.openai.com`) and Azure ones with a blank API version call `/responses` instead of `/chat/completions`. Set **API** to `chat` to keep Chat Completions. A connector with any other base URL stays on Chat Completions. See [builtin-connectors.md](builtin-connectors.md#openai-connector-api).
 - **Upgrading**: migration 0031 runs at startup and adds `agents.effort` and `agent_runs.effort`, `''` for every
   existing row, so nothing changes until you set it. A runner from before this version ignores the job's effort and
   reports none: the run goes ahead at the agent's default, records no effort, and the thread says "The runner did not

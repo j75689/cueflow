@@ -1,5 +1,5 @@
 // Package openai is the LLM connector for OpenAI and every OpenAI-compatible Chat Completions
-// endpoint: OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI, LM Studio... OpenAI and
+// endpoint: OpenRouter, Azure OpenAI, DeepSeek, Ollama, vLLM, LocalAI, LM Studio... OpenAI itself and
 // Azure's v1 endpoint are called through the Responses API instead, unless the connector asks for
 // Chat Completions.
 package openai
@@ -73,7 +73,7 @@ func init() {
 // apiField picks Chat Completions or the Responses API; blank is auto.
 var apiField = connector.Field{Key: "api", Label: "API", Type: connector.FieldSelect,
 	Options: []string{"auto", "chat", "responses"}, Default: "auto",
-	Help: "auto: Responses for OpenAI and Azure's v1 endpoint, Chat Completions for the rest. Pick chat if your server has no /responses"}
+	Help: "auto: Responses for OpenAI's own address (api.openai.com) and Azure's v1 endpoint, Chat Completions for the rest. Pick responses for another server that has /responses"}
 
 // effortField is sent as reasoning_effort (reasoning.effort on the Responses API), only when set (some
 // models and local servers refuse the key); an agent's effort takes its place.
@@ -153,7 +153,7 @@ func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
 	switch api := cfg.String("api"); api {
 	case "", "auto":
 		c.api = "chat"
-		if provider == "openai" || provider == "azure" && c.apiVersion == "" {
+		if provider == "openai" && atOpenAI(c.baseURL) || provider == "azure" && c.apiVersion == "" {
 			c.api = "responses"
 		}
 	case "chat", "responses":
@@ -165,6 +165,17 @@ func New(cfg connector.Config, env connector.Env) (connector.Instance, error) {
 		return nil, fmt.Errorf("openai: the Responses API needs Azure's v1 endpoint: clear the API version")
 	}
 	return c, nil
+}
+
+// atOpenAI reports whether a base URL is OpenAI's own, a regional host (eu.api.openai.com) included. The
+// form's default provider is openai, so a compatible server may be saved under it with only its base URL.
+func atOpenAI(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
 }
 
 func (c *Client) Model() string { return c.model }

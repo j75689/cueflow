@@ -59,7 +59,7 @@ func TestResponsesToolLoop(t *testing.T) {
 		responsesSSE(w, "response.completed", answers[len(raws)-1])
 	}))
 	defer srv.Close()
-	model := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL + "/v1", "api_key": "sk-test", "model": "gpt-5.6-sol", "effort": "high"})
+	model := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL + "/v1", "api_key": "sk-test", "model": "gpt-5.6-sol", "effort": "high"})
 
 	msgs := []llm.Message{{Role: llm.RoleUser, Content: "summarize a.md"}}
 	tools := []llm.Tool{
@@ -131,7 +131,7 @@ func TestResponsesInputFromPlainHistory(t *testing.T) {
 		_, _ = w.Write([]byte(`{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`))
 	}))
 	defer srv.Close()
-	model := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "m"})
+	model := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL, "model": "m"})
 	_, err := model.Chat(context.Background(), llm.Request{Messages: []llm.Message{
 		{Role: llm.RoleUser, Content: "hi"},
 		{Role: llm.RoleAssistant, Content: "Reading.", ToolCalls: []llm.ToolCall{{ID: "c0", Name: "read_file", Arguments: json.RawMessage(`{"name":"a.md"}`)}}},
@@ -172,7 +172,7 @@ func TestResponsesStreamAndBody(t *testing.T) {
 				_, _ = w.Write([]byte(answer))
 			}
 		}))
-		model := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "m"})
+		model := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL, "model": "m"})
 		for range 2 {
 			resp, err := model.Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "go"}}})
 			if err != nil {
@@ -221,7 +221,7 @@ func TestResponsesIncludeRefused(t *testing.T) {
 				responsesSSE(w, "response.completed", `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
 			}))
 			defer srv.Close()
-			model := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "gpt-4.1"})
+			model := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL, "model": "gpt-4.1"})
 			chat := func() error {
 				_, err := model.Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}})
 				return err
@@ -277,7 +277,7 @@ func TestResponsesErrors(t *testing.T) {
 		}, false, "ended before the response was complete"},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { c.write(w) }))
-		_, err := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "m"}).
+		_, err := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL, "model": "m"}).
 			Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}})
 		srv.Close()
 		if err == nil || errors.Is(err, llm.ErrContextOverflow) != c.overflow || !strings.Contains(err.Error(), c.text) {
@@ -305,7 +305,7 @@ func TestResponsesEffort(t *testing.T) {
 	sent := func(cfgEffort, reqEffort string) (any, error) {
 		t.Helper()
 		bodies = nil
-		_, err := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "m", "effort": cfgEffort}).
+		_, err := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL, "model": "m", "effort": cfgEffort}).
 			Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}, Effort: reqEffort})
 		return bodies[len(bodies)-1]["reasoning"], err
 	}
@@ -335,7 +335,7 @@ func TestResponsesStopReasons(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			responsesSSE(w, map[bool]string{true: "response.incomplete", false: "response.completed"}[strings.Contains(answer, "incomplete")], answer)
 		}))
-		resp, err := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "m"}).
+		resp, err := buildResponses(t, connector.Config{"provider": "openai", "api": "responses", "base_url": srv.URL, "model": "m"}).
 			Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}})
 		srv.Close()
 		if err != nil || resp.StopReason != want {
@@ -347,7 +347,8 @@ func TestResponsesStopReasons(t *testing.T) {
 	}
 }
 
-// auto picks Responses for OpenAI and Azure's v1 endpoint and Chat Completions for the rest; an
+// auto picks Responses for OpenAI's own address and Azure's v1 endpoint and Chat Completions for the rest,
+// a server saved under provider openai with its own base URL included; an
 // explicit choice wins; an unknown one, or Responses on Azure's legacy endpoint, is refused.
 func TestAPIResolution(t *testing.T) {
 	srv, got := recorder(t)
@@ -355,9 +356,10 @@ func TestAPIResolution(t *testing.T) {
 		cfg  connector.Config
 		path string
 	}{
-		{connector.Config{"provider": "openai"}, "/v1/responses"},
-		{connector.Config{"provider": "openai", "api": "auto"}, "/v1/responses"},
-		{connector.Config{"provider": "openai", "api": ""}, "/v1/responses"},
+		{connector.Config{}, "/v1/chat/completions"},
+		{connector.Config{"provider": "openai"}, "/v1/chat/completions"},
+		{connector.Config{"provider": "openai", "api": "auto"}, "/v1/chat/completions"},
+		{connector.Config{"provider": "openai", "api": "responses"}, "/v1/responses"},
 		{connector.Config{"provider": "openai", "api": "chat"}, "/v1/chat/completions"},
 		{connector.Config{"provider": "azure", "api_key": "k"}, "/v1/responses"},
 		{connector.Config{"provider": "azure", "api_key": "k", "api_version": "2024-10-21"}, "/v1/deployments/m/chat/completions"},
@@ -382,6 +384,46 @@ func TestAPIResolution(t *testing.T) {
 	} {
 		if _, err := connector.Build("openai", want, connector.Env{}); err == nil || !strings.Contains(err.Error(), cfg) {
 			t.Errorf("%v: %v, want an error saying %q", want, err, cfg)
+		}
+	}
+}
+
+// redirect sends every request to the test server at to, keeping the URL it was meant for.
+type redirect struct {
+	to   string
+	sent string
+}
+
+func (r *redirect) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.sent = req.URL.String()
+	req = req.Clone(req.Context())
+	req.URL.Scheme, req.URL.Host = "http", r.to
+	return http.DefaultTransport.RoundTrip(req)
+}
+
+// For provider openai, auto goes by the base URL's host: blank, api.openai.com or a regional host is
+// OpenAI; a name that only looks like it is not.
+func TestAPIResolutionByHost(t *testing.T) {
+	srv, _ := recorder(t)
+	for _, c := range []struct{ base, api, want string }{
+		{"", "", "https://api.openai.com/v1/responses"},
+		{"", "auto", "https://api.openai.com/v1/responses"},
+		{"", "chat", "https://api.openai.com/v1/chat/completions"},
+		{"https://api.openai.com/v1/", "", "https://api.openai.com/v1/responses"},
+		{"https://API.OpenAI.com:443/v1", "", "https://API.OpenAI.com:443/v1/responses"},
+		{"https://eu.api.openai.com/v1", "", "https://eu.api.openai.com/v1/responses"},
+		{"https://api.openai.com.example.com/v1", "", "https://api.openai.com.example.com/v1/chat/completions"},
+		{"https://myapi.openai.com/v1", "", "https://myapi.openai.com/v1/chat/completions"},
+		{"https://gateway.example.com/api.openai.com/v1", "", "https://gateway.example.com/api.openai.com/v1/chat/completions"},
+	} {
+		rt := &redirect{to: strings.TrimPrefix(srv.URL, "http://")}
+		inst, err := connector.Build("openai", connector.Config{"provider": "openai", "base_url": c.base, "api": c.api, "model": "m"},
+			connector.Env{HTTPClient: &http.Client{Transport: rt}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res, err := inst.Test(context.Background()); err != nil || !res.OK || rt.sent != c.want {
+			t.Errorf("base %q, api %q: sent to %s, want %s (%+v %v)", c.base, c.api, rt.sent, c.want, res, err)
 		}
 	}
 }
