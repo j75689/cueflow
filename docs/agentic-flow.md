@@ -348,6 +348,7 @@ request that sets the level, count as a failed call (§6.4). Effort changes noth
   nothing is stored at the provider. A connector set to `chat`, Azure's legacy endpoint (with an API version) and the
   compatible servers stay on Chat Completions, where the limit above still applies. The connector's test sends a tool
   and the connector's effort, so it catches this.
+- **Upgrading the `openai` connector**: no migration; a connector without the **API** field is `auto`. After the upgrade, existing `openai` connectors and Azure ones with a blank API version call `/responses` instead of `/chat/completions`. Set **API** to `chat` to keep Chat Completions, which a gateway without `/responses` needs. See [builtin-connectors.md](builtin-connectors.md#openai-connector-api).
 - **Upgrading**: migration 0031 runs at startup and adds `agents.effort` and `agent_runs.effort`, `''` for every
   existing row, so nothing changes until you set it. A runner from before this version ignores the job's effort and
   reports none: the run goes ahead at the agent's default, records no effort, and the thread says "The runner did not
