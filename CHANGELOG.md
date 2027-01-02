@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.13.0](https://github.com/j75689/cueflow/compare/v1.12.0...v1.13.0) (2027-01-02)
+
+
+### Features
+
+* **connectors:** support the OpenAI Responses API ([#216](https://github.com/j75689/cueflow/issues/216)) ([6c477d7](https://github.com/j75689/cueflow/commit/6c477d70127de78b68217d761af75e4f31c90d05))
+* set the thinking effort per agent ([#209](https://github.com/j75689/cueflow/issues/209)) ([b1538ae](https://github.com/j75689/cueflow/commit/b1538ae98772a4dbf22107c8f4e3d1f01a5bbe6e))
+
+
+### Bug Fixes
+
+* **crew:** stop auto-recovering a model or effort the agent doesn't offer ([#214](https://github.com/j75689/cueflow/issues/214)) ([5e61440](https://github.com/j75689/cueflow/commit/5e6144007fe23dcff2a613a1b4116b0922fb1708))
+* **runner:** refuse or roll back a self-update that fails before its config ([#208](https://github.com/j75689/cueflow/issues/208)) ([473a6a4](https://github.com/j75689/cueflow/commit/473a6a4c27037a90c45006a284620ee67dc75004))
+
+
+### Documentation
+
+* **external-agents:** document not-offered effort/model is not auto-recovered ([#215](https://github.com/j75689/cueflow/issues/215)) ([7bab2b7](https://github.com/j75689/cueflow/commit/7bab2b75b231a4bd627fdb4e13d7c0ed339c61bc))
+
 ## [1.12.0](https://github.com/j75689/cueflow/compare/v1.11.0...v1.12.0) (2026-12-30)
 
 
