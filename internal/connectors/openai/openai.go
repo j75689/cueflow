@@ -105,7 +105,9 @@ type Client struct {
 	// noStreamOptions and noStream are set once the server has refused stream_options, or streaming
 	// itself, so later calls don't ask again.
 	noStreamOptions, noStream atomic.Bool
-	warnedNoUsage             atomic.Bool
+	// noInclude is learnt the same way: the model refused the request for encrypted reasoning.
+	noInclude     atomic.Bool
+	warnedNoUsage atomic.Bool
 	// api is the API this connector calls: "chat" (Chat Completions) or "responses".
 	api string
 }

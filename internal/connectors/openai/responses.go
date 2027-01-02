@@ -46,8 +46,7 @@ func (c *Client) responses(ctx context.Context, req llm.Request) (*llm.Response,
 	if maxTokens <= 0 {
 		maxTokens = c.maxTokens
 	}
-	body := map[string]any{"model": c.model, "input": input, "store": false,
-		"include": []string{"reasoning.encrypted_content"}, "max_output_tokens": maxTokens}
+	body := map[string]any{"model": c.model, "input": input, "store": false, "max_output_tokens": maxTokens}
 	if req.System != "" {
 		body["instructions"] = req.System
 	}
@@ -79,6 +78,10 @@ func (c *Client) responses(ctx context.Context, req llm.Request) (*llm.Response,
 		if !c.noStream.Load() {
 			body["stream"] = true
 		}
+		delete(body, "include")
+		if !c.noInclude.Load() {
+			body["include"] = []string{"reasoning.encrypted_content"}
+		}
 		var err error
 		if hresp, err = c.post(callCtx, c.endpoint("/responses"), body); err != nil {
 			return nil, err
@@ -86,6 +89,10 @@ func (c *Client) responses(ctx context.Context, req llm.Request) (*llm.Response,
 		if hresp.StatusCode != http.StatusOK {
 			data, _ := io.ReadAll(io.LimitReader(hresp.Body, 1<<20))
 			hresp.Body.Close()
+			if hresp.StatusCode == http.StatusBadRequest && body["include"] != nil && refusesInclude(data) {
+				c.noInclude.Store(true)
+				continue
+			}
 			if hresp.StatusCode == http.StatusBadRequest && body["stream"] != nil && c.dropStreaming(body, data) {
 				continue
 			}
@@ -105,6 +112,22 @@ func (c *Client) responses(ctx context.Context, req llm.Request) (*llm.Response,
 		return nil, err
 	}
 	return parseResponse(raw)
+}
+
+// refusesInclude reports whether a 400 refuses the request for encrypted reasoning, as OpenAI does for
+// models that don't reason ("Encrypted content is not supported with this model."). Sending the call
+// again without it loses nothing: models that do reason return it unasked when nothing is stored. A 400
+// about the encrypted content of an earlier turn is not one, as it would fail the same way again.
+func refusesInclude(refusal []byte) bool {
+	var out struct {
+		Error struct {
+			Param string `json:"param"`
+		} `json:"error"`
+	}
+	_ = json.Unmarshal(refusal, &out)
+	r := strings.ToLower(string(refusal))
+	return strings.HasPrefix(out.Error.Param, "include") || strings.Contains(r, "encrypted content is not supported") ||
+		strings.Contains(r, "reasoning.encrypted_content")
 }
 
 // readResponsesStream returns the response object of a Responses API stream, from its terminal event

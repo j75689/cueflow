@@ -195,6 +195,59 @@ func TestResponsesStreamAndBody(t *testing.T) {
 	}
 }
 
+// A model that refuses the request for encrypted reasoning (OpenAI's that don't reason do) is asked again
+// without it, still streaming, and not asked for it again. Any other 400, one about an earlier turn's
+// encrypted content included, fails after one request.
+func TestResponsesIncludeRefused(t *testing.T) {
+	for _, c := range []struct {
+		name, refusal string
+		retried       bool
+	}{
+		{"OpenAI", `{"error":{"message":"Encrypted content is not supported with this model.","type":"invalid_request_error","param":"include","code":null}}`, true},
+		{"gateway text", "include is not supported (reasoning.encrypted_content)", true},
+		{"another param", `{"error":{"message":"Unsupported parameter: 'temperature' is not supported with this model.","param":"temperature"}}`, false},
+		{"unreadable content", `{"error":{"message":"The encrypted content gAAA could not be verified.","param":null,"code":"invalid_encrypted_content"}}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			var bodies []map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var b map[string]any
+				_ = json.NewDecoder(r.Body).Decode(&b)
+				bodies = append(bodies, b)
+				if b["include"] != nil {
+					http.Error(w, c.refusal, http.StatusBadRequest)
+					return
+				}
+				responsesSSE(w, "response.completed", `{"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`)
+			}))
+			defer srv.Close()
+			model := buildResponses(t, connector.Config{"provider": "openai", "base_url": srv.URL, "model": "gpt-4.1"})
+			chat := func() error {
+				_, err := model.Chat(context.Background(), llm.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}}})
+				return err
+			}
+			err := chat()
+			if !c.retried {
+				if err == nil || len(bodies) != 1 {
+					t.Fatalf("%v after %d requests, want the error after 1", err, len(bodies))
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := chat(); err != nil || len(bodies) != 3 {
+				t.Fatalf("second call: %v, %d requests in all, want 3", err, len(bodies))
+			}
+			for _, b := range bodies[1:] {
+				if b["include"] != nil || b["stream"] != true || b["store"] != false {
+					t.Errorf("sent after the refusal: %v", b)
+				}
+			}
+		})
+	}
+}
+
 // A prompt longer than the window is llm.ErrContextOverflow whether it's refused with a 400 or fails
 // inside a 200 stream; other failures keep their own text, and a stream cut before its terminal
 // event is an error, not an empty answer.

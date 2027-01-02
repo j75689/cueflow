@@ -42,6 +42,8 @@ CueFlow 對外的一切都是 connector：發布器、資料來源、搜尋引�
 
 **升級：**這個欄位出現之前存下的 connector 沒有 `api`，等同 `auto`。升級後，既有的 `openai` connector，以及 API version 空白的 Azure connector，會改呼叫 `/responses`，不再是 `/chat/completions`。想維持舊的行為，把 **API** 設為 `chat`，例如你用 provider `openai` 設定、但沒有 `/responses` 的閘道或代理。升級後請跑一次 **Test**：它現在在兩種 API 上都會帶一個工具和 connector 的 Effort，沒有 `/responses` 的閘道會在這裡失敗，而不是等到第一次 run。
 
+connector 在 `/responses` 上會要求加密的 reasoning，不做推理的模型可能會拒絕（「Encrypted content is not supported with this model.」）。這時 connector 會拿掉這個要求重送一次，在重新建立之前都不再要求。
+
 疑難排解：
 
 - 用 provider `openai` 設定的閘道，Test 或 run 出現 `llm: HTTP <status>` 錯誤：確認它有實作 `/responses`；沒有的話，把 **API** 設為 `chat`。

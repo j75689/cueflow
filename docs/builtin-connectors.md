@@ -47,6 +47,8 @@ To try the Responses API on a compatible server, set **API** to `responses`; the
 
 **Upgrading:** a connector saved before this field existed has no `api`, so it is `auto`. After the upgrade, an existing `openai` connector, and an Azure one with a blank API version, calls `/responses` instead of `/chat/completions`. Set **API** to `chat` to keep the old behaviour, for example for a gateway or proxy you configured as provider `openai` that has no `/responses`. Run **Test** after upgrading: it now sends a tool and the connector's Effort on either API, so a gateway without `/responses` fails there instead of in the first run.
 
+Models that don't reason may refuse the encrypted reasoning the connector asks for on `/responses` ("Encrypted content is not supported with this model."). The connector then sends the call again without asking, and doesn't ask again until it is rebuilt.
+
 Troubleshooting:
 
 - Test or a run fails with an `llm: HTTP <status>` error from a gateway you set up as provider `openai`: check that it implements `/responses`; if not, set **API** to `chat`.
